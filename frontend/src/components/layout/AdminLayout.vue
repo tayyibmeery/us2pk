@@ -1,14 +1,14 @@
 <template>
-  <div class="min-h-screen xl:flex">
+  <div class="min-h-screen bg-[#F6F4EE] dark:bg-[#070D21] xl:flex">
     <app-sidebar />
     <Backdrop />
-    <div class="flex-1 transition-all duration-300 ease-in-out"
+    <div class="min-w-0 flex-1 transition-all duration-300 ease-in-out"
       :class="[isExpanded || isHovered ? 'lg:ml-[290px]' : 'lg:ml-[90px]']">
       <app-header />
-      <div class="p-4 mx-auto max-w-(--breakpoint-2xl) md:p-6">
-        <!-- ✅ Use router-view for nested routes -->
+      <main class="mx-auto max-w-(--breakpoint-2xl) p-4 md:p-6">
+        <!-- Nested routes render here -->
         <router-view />
-      </div>
+      </main>
     </div>
   </div>
 </template>
@@ -20,7 +20,3 @@ import { useSidebar } from '@/composables/useSidebar'
 import Backdrop from './Backdrop.vue'
 const { isExpanded, isHovered } = useSidebar()
 </script>
-
-
-
-

@@ -3,85 +3,113 @@
     <!-- Header -->
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-bold text-gray-800 dark:text-white">My Shipments</h1>
-        <p class="text-sm text-gray-500 dark:text-gray-400">Track and manage all your shipments</p>
+        <h1 class="text-2xl font-semibold text-[#0F1B3D] dark:text-white">My Shipments</h1>
+        <p class="text-sm text-slate-500 dark:text-slate-400">Track and manage all your shipments</p>
       </div>
-      <!-- <router-link to="/user/new-shipment"
-        class="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-brand-500 rounded-lg hover:bg-brand-600 transition">
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-        </svg>
-        New Shipment
-      </router-link> -->
     </div>
 
     <!-- Filters -->
     <div
-      class="flex flex-wrap items-center gap-4 p-4 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-      <div class="flex-1 min-w-[200px]">
-        <input v-model="search" type="text" placeholder="Search shipments..."
-          class="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-4 py-2 text-sm text-gray-800 dark:text-white focus:ring-2 focus:ring-brand-500 focus:border-transparent" />
+      class="flex flex-col gap-3 rounded-2xl border border-[#E7E3D6] bg-white p-4 dark:border-white/5 dark:bg-[#0A1330] sm:flex-row sm:items-center">
+      <div class="relative flex-1">
+        <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none"
+          stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+        </svg>
+        <input v-model="search" type="text" placeholder="Search by code or description…"
+          class="w-full rounded-lg border border-[#E7E3D6] bg-white py-2.5 pl-9 pr-3 text-sm text-[#0F1B3D] outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 dark:border-white/10 dark:bg-white/[0.03] dark:text-white dark:placeholder:text-slate-500" />
       </div>
+
       <select v-model="statusFilter"
-        class="rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-4 py-2 text-sm text-gray-800 dark:text-white focus:ring-2 focus:ring-brand-500 focus:border-transparent">
-        <option value="">All Statuses</option>
-        <option v-for="status in statuses" :key="status" :value="status">{{ status }}</option>
+        class="rounded-lg border border-[#E7E3D6] bg-white px-3 py-2.5 text-sm text-[#0F1B3D] outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 dark:border-white/10 dark:bg-[#0A1330] dark:text-white">
+        <option value="">All statuses</option>
+        <option v-for="s in statusOptions" :key="s" :value="s">{{ s }}</option>
       </select>
-      <button @click="clearFilters"
-        class="text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300">Clear</button>
+
+      <button v-if="search || statusFilter" type="button"
+        class="rounded-lg px-3 py-2 text-sm font-medium text-slate-500 transition hover:bg-[#F6F4EE] hover:text-[#0F1B3D] dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white"
+        @click="clearFilters">
+        Clear
+      </button>
     </div>
 
-    <!-- Shipments Grid -->
-    <div v-if="loading" class="flex justify-center py-12">
-      <div class="w-8 h-8 border-4 border-gray-200 dark:border-gray-700 border-t-brand-500 rounded-full animate-spin">
+    <!-- Loading skeletons -->
+    <div v-if="loading" class="space-y-4">
+      <div v-for="i in 3" :key="i"
+        class="animate-pulse rounded-2xl border border-[#E7E3D6] bg-white p-6 dark:border-white/5 dark:bg-[#0A1330]">
+        <div class="h-4 w-1/3 rounded bg-[#F6F4EE] dark:bg-white/[0.04]" />
+        <div class="mt-3 h-3 w-2/3 rounded bg-[#F6F4EE] dark:bg-white/[0.04]" />
+        <div class="mt-6 h-8 rounded bg-[#F6F4EE] dark:bg-white/[0.04]" />
       </div>
     </div>
 
-    <div v-else-if="shipments.length === 0"
-      class="text-center py-12 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-      <svg class="w-16 h-16 mx-auto text-gray-400 dark:text-gray-500" fill="none" stroke="currentColor"
-        viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
-          d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-      </svg>
-      <h3 class="mt-4 text-lg font-semibold text-gray-800 dark:text-white">No Shipments Yet</h3>
-      <p class="text-sm text-gray-500 dark:text-gray-400">US2PK hasn't processed any shipments for you at this time.</p>
-      <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">Once your first shipment is processed, it will appear
-        here.</p>
-      <router-link to="/"
-        class="inline-block mt-4 text-sm text-brand-500 hover:text-brand-600 dark:text-brand-400">Contact Support
-        →</router-link>
+    <!-- Empty (no shipments at all) -->
+    <div v-else-if="!shipments.length && !search && !statusFilter"
+      class="flex flex-col items-center justify-center rounded-2xl border border-[#E7E3D6] bg-white px-6 py-16 text-center dark:border-white/5 dark:bg-[#0A1330]">
+      <div
+        class="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#F6F4EE] text-slate-400 dark:bg-white/[0.04]">
+        <svg class="h-7 w-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+            d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+        </svg>
+      </div>
+      <h3 class="text-base font-semibold text-[#0F1B3D] dark:text-white">No shipments yet</h3>
+      <p class="mt-1 max-w-sm text-sm text-slate-500 dark:text-slate-400">
+        Once your first shipment arrives at our US warehouse, it will appear here.
+      </p>
+      <a href="https://wa.me/923015579810" target="_blank" rel="noopener"
+        class="mt-5 inline-flex items-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-[#0A1330] transition hover:bg-amber-300">
+        Contact support
+      </a>
     </div>
 
-    <div v-else class="grid grid-cols-1 gap-4">
-      <ShipmentCard v-for="shipment in shipments" :key="shipment.id" :shipment="shipment" />
+    <!-- Empty (no results for filters) -->
+    <div v-else-if="!shipments.length"
+      class="flex flex-col items-center justify-center rounded-2xl border border-[#E7E3D6] bg-white px-6 py-12 text-center dark:border-white/5 dark:bg-[#0A1330]">
+      <p class="text-sm font-medium text-[#0F1B3D] dark:text-white">No shipments match your filters</p>
+      <button type="button" class="mt-3 text-sm font-medium text-amber-600 hover:text-amber-700 dark:text-amber-400"
+        @click="clearFilters">
+        Clear filters
+      </button>
+    </div>
+
+    <!-- List -->
+    <div v-else class="space-y-4">
+      <ShipmentCard v-for="s in shipments" :key="s.id" :shipment="s" />
     </div>
 
     <!-- Pagination -->
-    <div v-if="pagination.total > pagination.per_page" class="flex items-center justify-between py-4">
-      <p class="text-sm text-gray-500 dark:text-gray-400">Showing {{ pagination.from || 0 }} - {{ pagination.to || 0 }}
-        of {{ pagination.total || 0 }}</p>
+    <div v-if="pagination.total > pagination.per_page"
+      class="flex items-center justify-between border-t border-[#E7E3D6] pt-4 text-sm text-slate-500 dark:border-white/5 dark:text-slate-400">
+      <p>
+        Showing {{ pagination.from || 0 }}–{{ pagination.to || 0 }} of {{ pagination.total || 0 }}
+      </p>
       <div class="flex gap-2">
-        <button @click="prevPage" :disabled="pagination.current_page <= 1"
-          class="px-3 py-1 text-sm border border-gray-300 dark:border-gray-700 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50 transition">Previous</button>
-        <button @click="nextPage" :disabled="pagination.current_page >= pagination.last_page"
-          class="px-3 py-1 text-sm border border-gray-300 dark:border-gray-700 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50 transition">Next</button>
+        <button type="button" :disabled="pagination.current_page <= 1"
+          class="rounded-lg border border-[#E7E3D6] px-3 py-1.5 text-sm font-medium text-[#0F1B3D] transition hover:bg-[#F6F4EE] disabled:opacity-40 dark:border-white/10 dark:text-white dark:hover:bg-white/[0.06]"
+          @click="goToPage(pagination.current_page - 1)">
+          ← Prev
+        </button>
+        <button type="button" :disabled="pagination.current_page >= pagination.last_page"
+          class="rounded-lg border border-[#E7E3D6] px-3 py-1.5 text-sm font-medium text-[#0F1B3D] transition hover:bg-[#F6F4EE] disabled:opacity-40 dark:border-white/10 dark:text-white dark:hover:bg-white/[0.06]"
+          @click="goToPage(pagination.current_page + 1)">
+          Next →
+        </button>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import api from '@/services/api'
 import ShipmentCard from '@/components/user/ShipmentCard.vue'
-
-console.log('📦 MyShipments component loaded!')
 
 const loading = ref(false)
 const search = ref('')
 const statusFilter = ref('')
-const shipments = ref([])
+const shipments = ref<any[]>([])
 const pagination = ref({
   current_page: 1,
   last_page: 1,
@@ -91,13 +119,15 @@ const pagination = ref({
   to: 0,
 })
 
-const statuses = ['Pending', 'In Transit', 'Delivered', 'Cancelled']
+const statusOptions = ['Pending', 'In Transit', 'Out for Delivery', 'Delivered', 'Cancelled']
+
+let debounce: ReturnType<typeof setTimeout> | null = null
 
 const fetchShipments = async (page = 1) => {
   loading.value = true
   try {
     const params: any = { page, per_page: 10 }
-    if (search.value) params.search = search.value
+    if (search.value.trim()) params.search = search.value.trim()
     if (statusFilter.value) params.status = statusFilter.value
 
     const res = await api.get('/user/shipments', { params })
@@ -120,26 +150,23 @@ const fetchShipments = async (page = 1) => {
 const clearFilters = () => {
   search.value = ''
   statusFilter.value = ''
-  fetchShipments(1)
 }
 
-const prevPage = () => {
-  if (pagination.value.current_page > 1) {
-    fetchShipments(pagination.value.current_page - 1)
-  }
+const goToPage = (p: number) => {
+  if (p < 1 || p > pagination.value.last_page) return
+  fetchShipments(p)
 }
 
-const nextPage = () => {
-  if (pagination.value.current_page < pagination.value.last_page) {
-    fetchShipments(pagination.value.current_page + 1)
-  }
-}
-
-watch([search, statusFilter], () => {
-  fetchShipments(1)
+// 350 ms debounced search — matches the suggestion in your notes
+watch(search, () => {
+  if (debounce) clearTimeout(debounce)
+  debounce = setTimeout(() => fetchShipments(1), 350)
 })
 
-onMounted(() => {
-  fetchShipments()
+watch(statusFilter, () => fetchShipments(1))
+
+onMounted(() => fetchShipments(1))
+onBeforeUnmount(() => {
+  if (debounce) clearTimeout(debounce)
 })
 </script>
