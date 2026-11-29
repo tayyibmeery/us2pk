@@ -88,9 +88,9 @@
       <div class="container">
         <div class="footer-bottom-content">
           <div class="footer-copyright">
-            &copy; {{ currentYear }}
+            <!-- &copy; {{ currentYear }} -->
             <a href="#" class="copyright-link">{{ footerData?.copyright || 'US2PK' }}</a>.
-            All Rights Reserved.
+            <!-- All Rights Reserved. -->
           </div>
           <div class="footer-credit">
             Designed with <span class="heart">♥</span> by
