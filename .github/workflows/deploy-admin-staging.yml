@@ -131,6 +131,25 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
 
 
+      - name: Test GitHub SSH remote execution
+        env:
+          DEPLOY_HOST: ${{ secrets.STAGING_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STAGING_DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.STAGING_DEPLOY_PORT }}
+        run: |
+          set -euo pipefail
+
+          echo "Testing SSH authentication and remote execution..."
+
+          ssh -T -vv \
+            -i ~/.ssh/deploy_key \
+            -p "$DEPLOY_PORT" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            'echo GITHUB_SSH_REMOTE_TEST && whoami && pwd'
+
       - name: Deploy Laravel and Vue to staging.us2pk.com
         env:
           DEPLOY_HOST: ${{ secrets.STAGING_DEPLOY_HOST }}
