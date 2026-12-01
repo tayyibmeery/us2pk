@@ -1,0 +1,21 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class OwnerTransaction extends Model
+{
+    protected $fillable = ['owner_id', 'type', 'amount', 'date', 'reference_no', 'notes'];
+
+    protected $casts = [
+        'amount' => 'float',
+        'date' => 'date',
+    ];
+
+    public function owner(): BelongsTo
+    {
+        return $this->belongsTo(Owner::class);
+    }
+}

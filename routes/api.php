@@ -42,7 +42,8 @@ use App\Http\Controllers\Api\Admin\{
     LandingSettingController,
     StatController,
     QuoteRequestController,
-    ProhibitedItemController
+    ProhibitedItemController,
+    OwnerController
 };
 
 use App\Http\Controllers\Api\Public\LandingController;
@@ -267,6 +268,15 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::apiResource('shipment-statuses', ShipmentStatusController::class);
     Route::apiResource('weight-discounts', WeightDiscountController::class);
 
+
+
+
+
+
+    // Inside the admin middleware group:
+Route::apiResource('owners', OwnerController::class);
+Route::get('owners/{owner}/transactions', [OwnerController::class, 'transactions']);
+Route::post('owners/{owner}/transactions', [OwnerController::class, 'storeTransaction']);
     // ============================================================
     // LANDING PAGES - 14 MODULES (Full CRUD)
     // ============================================================

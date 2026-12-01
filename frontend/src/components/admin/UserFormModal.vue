@@ -119,7 +119,7 @@
           </div>
           <div v-if="formData.id">
             <label class="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-400">
-              PCode <span class="text-xs text-gray-400">(system-generated)</span>
+              PCode <span class="text-xs text-amber-600">(updates when you change the city)</span>
             </label>
             <input :value="formData.pcode" type="text" disabled readonly
               class="h-11 w-full rounded-lg border border-gray-200 bg-gray-100 px-4 py-2.5 text-sm text-gray-500 cursor-not-allowed dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400" />

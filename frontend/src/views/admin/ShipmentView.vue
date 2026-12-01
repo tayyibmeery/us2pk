@@ -112,10 +112,16 @@
                   <ShipmentStatusBadge :status="shipment.shipment_status?.name" />
                 </dd>
               </div>
+              <!-- Replace the description row inside "Shipment Details" dl -->
               <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700/50">
                 <dt class="font-medium text-gray-500 dark:text-gray-400">Description</dt>
-                <dd class="text-gray-800 dark:text-white/90 max-w-[200px]">
-                  <TruncateTooltip :text="shipment.description || '—'" :limit="20" />
+                <dd class="max-w-[200px] truncate text-gray-800 dark:text-white/90"
+                  :title="shipment.description || '—'">
+                  {{ shipment.description
+                    ? shipment.description.length > 30
+                      ? shipment.description.slice(0, 30) + '…'
+                      : shipment.description
+                    : '—' }}
                 </dd>
               </div>
               <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700/50">
@@ -321,7 +327,7 @@ import api from '@/services/api'
 import PageBreadcrumb from '@/components/common/PageBreadcrumb.vue'
 import ShipmentPayments from '@/components/shipments/ShipmentPayments.vue'
 import ShipmentFormModal from '@/components/admin/ShipmentFormModal.vue'
-import TruncateTooltip from '@/components/common/TruncateTooltip.vue'
+
 import ImageModal from '@/components/common/ImageModal.vue'
 import CommentsModal from '@/components/common/CommentsModal.vue'
 import ShipmentStatusBadge from '@/components/user/ShipmentStatusBadge.vue'

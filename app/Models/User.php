@@ -62,28 +62,41 @@ class User extends Authenticatable implements MustVerifyEmail
     protected static function booted()
     {
         static::creating(function ($user) {
-            // Only auto-generate pcode when:
-            //  - pcode is not provided, AND
-            //  - a city is assigned (needed for the city code prefix)
+            // Generate PCode on creation
             if (empty($user->pcode) && !empty($user->city_id)) {
-                $counter = PcodeCounter::firstOrCreate(
-                    ['city_id' => $user->city_id],
-                    ['last_number' => 0]
-                );
-
-                $counter->increment('last_number');
-
-                // Safely access city code
-                $cityCode = optional($user->city)->city_code ?? '';
-
-                // Pad to 2 digits only for numbers below 100
-                $number = $counter->last_number < 100
-                    ? str_pad($counter->last_number, 2, '0', STR_PAD_LEFT)
-                    : $counter->last_number;
-
-                $user->pcode = $cityCode . $number;
+                $user->pcode = self::generatePcodeForCity($user->city_id);
             }
         });
+
+        static::updating(function ($user) {
+            // Regenerate PCode whenever the city changes
+            // (works for both admin edits and user profile updates)
+            if ($user->isDirty('city_id') && !empty($user->city_id)) {
+                $user->pcode = self::generatePcodeForCity($user->city_id);
+            }
+        });
+    }
+
+    /**
+     * Generate the next PCode for the given city.
+     * Example: first user in Lahore → LHE01, second → LHE02
+     */
+    private static function generatePcodeForCity(int $cityId): string
+    {
+        $counter = PcodeCounter::firstOrCreate(
+            ['city_id' => $cityId],
+            ['last_number' => 0]
+        );
+
+        $counter->increment('last_number');
+
+        $cityCode = City::where('id', $cityId)->value('city_code') ?? '';
+
+        $number = $counter->last_number < 100
+            ? str_pad($counter->last_number, 2, '0', STR_PAD_LEFT)
+            : (string) $counter->last_number;
+
+        return $cityCode . $number;
     }
     // ========== RELATIONSHIPS ==========
 

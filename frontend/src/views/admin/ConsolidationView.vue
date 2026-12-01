@@ -2,7 +2,7 @@
   <div class="space-y-6">
     <PageBreadcrumb :pageTitle="pageTitle" />
 
-    <!-- Loading State -->
+    <!-- Loading -->
     <div v-if="loading" class="flex flex-col items-center justify-center py-24">
       <div class="w-12 h-12 border-4 border-gray-200 dark:border-gray-700 border-t-brand-600 rounded-full animate-spin">
       </div>
@@ -29,7 +29,6 @@
 
     <!-- Main Content -->
     <div v-else class="space-y-6">
-
       <!-- Header -->
       <div class="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-6 shadow-sm">
         <div class="flex flex-wrap items-start justify-between gap-4">
@@ -90,11 +89,8 @@
           :tone="isPositive(consolidation.receivable_from_courier) ? 'emerald' : 'red'" />
       </div>
 
-
       <!-- Two Column Layout -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-
-        <!-- Left: Details + Courier Receivable -->
         <div class="space-y-6">
           <DetailCard title="Consolidation Details" icon="box" tone="gray">
             <DetailRow label="Warehouse" :value="consolidation.warehouse?.name" />
@@ -104,7 +100,6 @@
             <DetailRow label="Date Reached" :value="formatDate(consolidation.date_reached)" last />
           </DetailCard>
 
-          <!-- Courier Receivable -->
           <DetailCard title="Courier Receivable" icon="wallet" tone="blue">
             <DetailRow label="Gross COD Collected" :value="`PKR ${fmt(consolidation.total_cod_collected)}`" />
             <DetailRow label="Less: Local Delivery Charges" :value="`- PKR ${fmt(consolidation.courier_charges)}`"
@@ -117,10 +112,8 @@
               </span>
             </div>
           </DetailCard>
-
         </div>
 
-        <!-- Right: Import Taxes -->
         <DetailCard title="Import Taxes Breakdown" icon="tax" tone="purple">
           <div class="grid grid-cols-2 gap-3">
             <TaxTile label="Customs Duty" :value="consolidation.customs_duty" />
@@ -133,8 +126,6 @@
               {{ fmt(consolidation.import_taxes) }}</span>
           </div>
 
-
-          <!-- Profitability Banner -->
           <div
             class="mt-8 bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-6 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-4">
@@ -164,8 +155,7 @@
               <div class="text-right">
                 <p class="text-sm text-gray-500 dark:text-gray-400">Direct Costs</p>
                 <p class="text-lg font-semibold text-gray-800 dark:text-white/90 mt-0.5">PKR
-                  {{ fmt(consolidation.direct_cost) }}
-                </p>
+                  {{ fmt(consolidation.direct_cost) }}</p>
               </div>
             </div>
           </div>
@@ -228,33 +218,27 @@
               <tr v-for="s in consolidation.shipments" :key="s.id"
                 class="hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors">
                 <td class="px-4 py-3 font-mono text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap">
-                  {{ s.shipment_code || '—' }}
-                </td>
+                  {{ s.shipment_code || '—' }}</td>
                 <td class="px-4 py-3 text-gray-700 dark:text-gray-200 whitespace-nowrap">{{ s.user?.name || '—' }}</td>
                 <td class="px-4 py-3 text-gray-500 dark:text-gray-400 whitespace-nowrap">
-                  {{ s.user?.city?.city_name || '—' }}
-                </td>
+                  {{ s.user?.city?.city_name || '—' }}</td>
                 <td class="px-4 py-3 max-w-[180px]">
-                  <TruncateTooltip :text="s.description" :limit="24" />
+                  <span class="block truncate" :title="s.description || '—'">
+                    {{ s.description ? (s.description.length > 30 ? s.description.slice(0, 30) + '…' : s.description) : '—' }}
+                  </span>
                 </td>
                 <td class="px-4 py-3 text-right tabular-nums text-gray-700 dark:text-gray-200">
-                  {{ fmt(s.weight_kgs, 2) }}
-                </td>
+                  {{ fmt(s.weight_kgs, 2) }}</td>
                 <td class="px-4 py-3 text-right tabular-nums text-gray-700 dark:text-gray-200">
-                  {{ fmt(s.company_charges) }}
-                </td>
+                  {{ fmt(s.company_charges) }}</td>
                 <td class="px-4 py-3 text-right tabular-nums font-medium text-gray-800 dark:text-white/90">
-                  {{ fmt(s.receivable_cod) }}
-                </td>
+                  {{ fmt(s.receivable_cod) }}</td>
                 <td class="px-4 py-3 text-gray-500 dark:text-gray-400 whitespace-nowrap">
-                  {{ s.local_courier?.name || '—' }}
-                </td>
+                  {{ s.local_courier?.name || '—' }}</td>
                 <td class="px-4 py-3 text-right tabular-nums text-gray-700 dark:text-gray-200">
-                  {{ fmt(s.delivery_charges, 2) }}
-                </td>
+                  {{ fmt(s.delivery_charges, 2) }}</td>
                 <td class="px-4 py-3 text-right tabular-nums text-gray-700 dark:text-gray-200">
-                  {{ fmt(s.output_tax, 2) }}
-                </td>
+                  {{ fmt(s.output_tax, 2) }}</td>
               </tr>
               <tr v-if="!consolidation.shipments?.length">
                 <td colspan="10" class="px-4 py-10 text-center text-sm text-gray-400">No shipments in this
@@ -287,7 +271,7 @@ import { ref, computed, onMounted, h, defineComponent, type PropType } from 'vue
 import { useRouter, useRoute } from 'vue-router'
 import api from '@/services/api'
 import PageBreadcrumb from '@/components/common/PageBreadcrumb.vue'
-import TruncateTooltip from '@/components/common/TruncateTooltip.vue'
+
 
 const router = useRouter()
 const route = useRoute()
@@ -295,25 +279,24 @@ const loading = ref(false)
 const consolidation = ref<any>(null)
 const pageTitle = ref('Consolidation Details')
 
-// ---------- helpers ----------
 const num = (v: any) => Number(v) || 0
-const fmt = (v: any, decimals = 0) =>
-  decimals > 0 ? num(v).toFixed(decimals) : num(v).toLocaleString()
+const fmt = (v: any, decimals = 0) => (decimals > 0 ? num(v).toFixed(decimals) : num(v).toLocaleString())
 const isPositive = (v: any) => num(v) >= 0
 
-// ✅ Merged Other Charges Calculation
 const otherChargesTotal = computed(() => {
-  return num(consolidation.value?.ware_house_charges) +
+  return (
+    num(consolidation.value?.ware_house_charges) +
     num(consolidation.value?.sales_tax) +
     num(consolidation.value?.income_tax) +
     num(consolidation.value?.caa_charges)
+  )
 })
 
-const codTotal = computed(() =>
-  consolidation.value?.shipments?.reduce((sum: number, s: any) => sum + num(s.receivable_cod), 0) || 0
+const codTotal = computed(
+  () => consolidation.value?.shipments?.reduce((sum: number, s: any) => sum + num(s.receivable_cod), 0) || 0
 )
-const companyChargesTotal = computed(() =>
-  consolidation.value?.shipments?.reduce((sum: number, s: any) => sum + num(s.company_charges), 0) || 0
+const companyChargesTotal = computed(
+  () => consolidation.value?.shipments?.reduce((sum: number, s: any) => sum + num(s.company_charges), 0) || 0
 )
 const roiBarWidth = computed(() => {
   const roi = num(consolidation.value?.roi_percent)
@@ -345,7 +328,6 @@ function goBack() {
 
 onMounted(fetchConsolidation)
 
-// ---------- small local presentational components ----------
 const ICONS: Record<string, string> = {
   box: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
   scale: 'M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3',
@@ -368,19 +350,25 @@ const SummaryCard = defineComponent({
   setup(props) {
     return () => {
       const tone = TONES[props.tone as string] ?? TONES.gray
-      return h('div', { class: 'bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-5 shadow-sm hover:shadow-md transition-shadow' }, [
-        h('div', { class: 'flex items-start justify-between' }, [
-          h('div', {}, [
-            h('p', { class: 'text-xs font-medium text-gray-500 dark:text-gray-400' }, props.label),
-            h('p', { class: `text-xl font-bold mt-1 ${tone.text}` }, String(props.value)),
-          ]),
-          h('div', { class: `p-2.5 rounded-xl ${tone.bg}` }, [
-            h('svg', { class: `w-5 h-5 ${tone.text}`, fill: 'none', viewBox: '0 0 24 24', stroke: 'currentColor', 'stroke-width': '2' }, [
-              h('path', { 'stroke-linecap': 'round', 'stroke-linejoin': 'round', d: ICONS[props.icon as string] }),
+      return h(
+        'div',
+        { class: 'bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-5 shadow-sm hover:shadow-md transition-shadow' },
+        [
+          h('div', { class: 'flex items-start justify-between' }, [
+            h('div', {}, [
+              h('p', { class: 'text-xs font-medium text-gray-500 dark:text-gray-400' }, props.label),
+              h('p', { class: `text-xl font-bold mt-1 ${tone.text}` }, String(props.value)),
+            ]),
+            h('div', { class: `p-2.5 rounded-xl ${tone.bg}` }, [
+              h(
+                'svg',
+                { class: `w-5 h-5 ${tone.text}`, fill: 'none', viewBox: '0 0 24 24', stroke: 'currentColor', 'stroke-width': '2' },
+                [h('path', { 'stroke-linecap': 'round', 'stroke-linejoin': 'round', d: ICONS[props.icon as string] })]
+              ),
             ]),
           ]),
-        ]),
-      ])
+        ]
+      )
     }
   },
 })
@@ -390,17 +378,21 @@ const DetailCard = defineComponent({
   setup(props, { slots }) {
     return () => {
       const tone = TONES[props.tone as string] ?? TONES.gray
-      return h('div', { class: 'bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 overflow-hidden shadow-sm' }, [
-        h('div', { class: `px-6 py-4 border-b border-gray-200 dark:border-gray-700 ${tone.header}` }, [
-          h('h3', { class: `text-xs font-semibold uppercase tracking-wider flex items-center gap-2 ${tone.headerText}` }, [
-            h('svg', { class: 'w-4 h-4', fill: 'none', viewBox: '0 0 24 24', stroke: 'currentColor', 'stroke-width': '2' }, [
-              h('path', { 'stroke-linecap': 'round', 'stroke-linejoin': 'round', d: ICONS[props.icon as string] }),
+      return h(
+        'div',
+        { class: 'bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 overflow-hidden shadow-sm' },
+        [
+          h('div', { class: `px-6 py-4 border-b border-gray-200 dark:border-gray-700 ${tone.header}` }, [
+            h('h3', { class: `text-xs font-semibold uppercase tracking-wider flex items-center gap-2 ${tone.headerText}` }, [
+              h('svg', { class: 'w-4 h-4', fill: 'none', viewBox: '0 0 24 24', stroke: 'currentColor', 'stroke-width': '2' }, [
+                h('path', { 'stroke-linecap': 'round', 'stroke-linejoin': 'round', d: ICONS[props.icon as string] }),
+              ]),
+              props.title,
             ]),
-            props.title,
           ]),
-        ]),
-        h('div', { class: 'p-6' }, slots.default?.()),
-      ])
+          h('div', { class: 'p-6' }, slots.default?.()),
+        ]
+      )
     }
   },
 })
@@ -409,13 +401,21 @@ const DetailRow = defineComponent({
   props: { label: String, value: [String, Number], mono: Boolean, negative: Boolean, last: Boolean },
   setup(props) {
     return () =>
-      h('div', { class: `flex justify-between items-center py-2.5 ${props.last ? '' : 'border-b border-gray-100 dark:border-gray-700/50'}` }, [
-        h('span', { class: 'text-sm text-gray-500 dark:text-gray-400' }, props.label),
-        h('span', {
-          class: `text-sm font-medium ${props.mono ? 'font-mono' : ''} ${props.negative ? 'text-red-600 dark:text-red-400' : 'text-gray-800 dark:text-white/90'
-            }`,
-        }, props.value || '—'),
-      ])
+      h(
+        'div',
+        { class: `flex justify-between items-center py-2.5 ${props.last ? '' : 'border-b border-gray-100 dark:border-gray-700/50'}` },
+        [
+          h('span', { class: 'text-sm text-gray-500 dark:text-gray-400' }, props.label),
+          h(
+            'span',
+            {
+              class: `text-sm font-medium ${props.mono ? 'font-mono' : ''} ${props.negative ? 'text-red-600 dark:text-red-400' : 'text-gray-800 dark:text-white/90'
+                }`,
+            },
+            props.value || '—'
+          ),
+        ]
+      )
   },
 })
 
@@ -423,10 +423,14 @@ const TaxTile = defineComponent({
   props: { label: String, value: [String, Number] as PropType<any> },
   setup(props) {
     return () =>
-      h('div', { class: 'text-center p-3.5 rounded-xl bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700' }, [
-        h('p', { class: 'text-xs text-gray-500 dark:text-gray-400' }, props.label),
-        h('p', { class: 'text-base font-bold text-gray-800 dark:text-white/90 mt-0.5' }, `PKR ${num(props.value).toLocaleString()}`),
-      ])
+      h(
+        'div',
+        { class: 'text-center p-3.5 rounded-xl bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700' },
+        [
+          h('p', { class: 'text-xs text-gray-500 dark:text-gray-400' }, props.label),
+          h('p', { class: 'text-base font-bold text-gray-800 dark:text-white/90 mt-0.5' }, `PKR ${num(props.value).toLocaleString()}`),
+        ]
+      )
   },
 })
 </script>

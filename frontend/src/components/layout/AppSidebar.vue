@@ -228,6 +228,13 @@ const menuGroups = [
         ],
         adminOnly: true,
       },
+      // ✅ NEW: Owners & Shareholders
+      {
+        icon: UserCircleIcon,
+        name: "Owners & Shareholders",
+        path: "/admin/owners",
+        adminOnly: true,
+      },
       { icon: DocsIcon, name: "Invoices", path: "/admin/invoices", adminOnly: true },
       { icon: UserCircleIcon, name: "Debtors", path: "/admin/debtors", adminOnly: true },
     ],

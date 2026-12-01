@@ -82,12 +82,6 @@ const router = createRouter({
           component: () => import('@/views/user/shipments/ShipmentDetail.vue'),
           meta: { title: 'Shipment Details' },
         },
-        // {
-        //   path: 'track-shipment',
-        //   name: 'TrackShipment',
-        //   component: () => import('@/views/user/shipments/ShipmentTracker.vue'),
-        //   meta: { title: 'Track Shipment' },
-        // },
         {
           path: 'profile',
           name: 'UserProfile',
@@ -250,6 +244,15 @@ const router = createRouter({
           component: () => import('@/views/admin/PandL/BalanceSheet.vue'),
           meta: { title: 'Balance Sheet' },
         },
+
+        // ✅ NEW: Owners & Shareholders
+        {
+          path: 'owners',
+          name: 'AdminOwners',
+          component: () => import('@/views/admin/Owners.vue'),
+          meta: { title: 'Owners & Shareholders' },
+        },
+
         // Invoices & Debtors
         {
           path: 'invoices',
