@@ -3,322 +3,440 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
-use App\Models\Shipment;
-use App\Models\Invoice;
-use App\Models\Voucher;
 use App\Models\Debtor;
+use App\Models\Shipment;
 use App\Models\ShipmentPayment;
-use App\Models\ShipmentStatus;
-use App\Models\City;
+use App\Models\User;
+use App\Models\Voucher;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
+/**
+ * Admin dashboard.
+ *
+ * Every number here is computed from real records. There is no sample/fallback data:
+ * when something has no records yet, the API returns zeros / empty arrays and the
+ * frontend shows an empty state.
+ *
+ *  - Revenue / expenses / net profit  -> approved vouchers, grouped by account P&L category
+ *                                        (the same rule ProfitLossController uses)
+ *  - Shipments                        -> shipments table (created_at / date_delivered / status)
+ *  - Receivables                      -> debtors table (balance > 0)
+ *  - Payments received                -> shipment_payments table
+ *
+ * GET /admin/dashboard?months=3|6|12   (default 6)
+ */
 class DashboardController extends Controller
 {
-    public function index()
+    private const PL_CATEGORIES = ['Revenue', 'Cost of Sales', 'Operating Expenses', 'Other Project Expenses'];
+
+    public function index(Request $request)
     {
         try {
-            // ============================================================
-            // STATS CARDS
-            // ============================================================
-            $stats = [
-                'total_users' => User::count(),
-                'total_shipments' => Shipment::count(),
-                'total_revenue' => (float) Invoice::sum('amount_due'),
-                // ✅ Fix: Use shipment_status_id instead of status
-                'pending_shipments' => Shipment::whereHas('shipmentStatus', function ($q) {
-                    $q->where('name', 'like', '%pending%');
-                })->count(),
-                'total_debtors' => Debtor::count(),
-                'total_debtors_balance' => (float) Debtor::sum('balance'),
-                'total_vouchers' => Voucher::where('is_deleted', false)->count(),
-                'total_payments' => (float) ShipmentPayment::sum('amount'),
-            ];
+            $months = (int) $request->query('months', 6);
+            if (!in_array($months, [3, 6, 12], true)) {
+                $months = 6;
+            }
 
-            // ============================================================
-            // REVENUE CHART (Last 6 Months)
-            // ============================================================
-            $revenueData = Invoice::select(
-                DB::raw('MONTH(date) as month'),
-                DB::raw('YEAR(date) as year'),
-                DB::raw('SUM(amount_due) as total')
-            )
-                ->whereDate('date', '>=', now()->subMonths(6))
-                ->groupBy(DB::raw('YEAR(date)'), DB::raw('MONTH(date)'))
-                ->orderBy('year', 'asc')
-                ->orderBy('month', 'asc')
+            $start   = now()->startOfMonth()->subMonths($months - 1);
+            $buckets = $this->monthBuckets($start, $months);
+            $keys    = array_keys($buckets);
+            $labels  = array_values($buckets);
+
+            // ------------------------------------------------------------
+            // FINANCE (approved vouchers -> revenue / expenses / net profit)
+            // ------------------------------------------------------------
+            $financeRows = DB::table('voucher_details as vd')
+                ->join('vouchers as v', 'v.id', '=', 'vd.voucher_id')
+                ->join('accounts as a', 'a.id', '=', 'vd.account_id')
+                ->where('v.approved', true)
+                ->where('v.is_deleted', false)
+                ->whereNull('v.deleted_at')
+                ->where('a.is_active', true)
+                ->whereIn('a.pandlcategory', self::PL_CATEGORIES)
+                ->whereDate('v.date', '>=', $start->toDateString())
+                ->selectRaw('v.date as d, a.pandlcategory as cat, a.nature as nature, SUM(vd.debit) as debit, SUM(vd.credit) as credit')
+                ->groupBy('v.date', 'a.pandlcategory', 'a.nature')
                 ->get();
 
-            $monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-            $revenueCategories = [];
-            $revenueSeries = [];
+            $revenueByMonth  = array_fill_keys($keys, 0.0);
+            $expensesByMonth = array_fill_keys($keys, 0.0);
 
-            if ($revenueData->isNotEmpty()) {
-                foreach ($revenueData as $item) {
-                    $revenueCategories[] = $monthNames[$item->month - 1] . ' ' . $item->year;
-                    $revenueSeries[] = (float) $item->total;
+            foreach ($financeRows as $row) {
+                $key = Carbon::parse($row->d)->format('Y-m');
+                if (!array_key_exists($key, $revenueByMonth)) {
+                    continue;
                 }
-            } else {
-                // Generate sample data if no data exists
-                for ($i = 5; $i >= 0; $i--) {
-                    $date = now()->subMonths($i);
-                    $revenueCategories[] = $monthNames[$date->month - 1] . ' ' . $date->year;
-                    $revenueSeries[] = rand(50000, 200000);
+                $debit  = (float) $row->debit;
+                $credit = (float) $row->credit;
+                $amount = $row->nature === 'Debit' ? $debit - $credit : $credit - $debit;
+
+                if ($row->cat === 'Revenue') {
+                    $revenueByMonth[$key] += $amount;
+                } else {
+                    $expensesByMonth[$key] += $amount;
                 }
             }
 
-            // ============================================================
-            // SHIPMENT STATUS CHART (using shipment_status_id)
-            // ============================================================
-            $statusData = Shipment::select('shipment_status_id', DB::raw('COUNT(*) as total'))
-                ->groupBy('shipment_status_id')
-                ->with('shipmentStatus')
+            $revenueSeries  = $this->round(array_values($revenueByMonth));
+            $expensesSeries = $this->round(array_values($expensesByMonth));
+            $profitSeries   = [];
+            foreach ($revenueSeries as $i => $rev) {
+                $profitSeries[] = round($rev - $expensesSeries[$i], 2);
+            }
+
+            $revenueTotal  = round(array_sum($revenueSeries), 2);
+            $expensesTotal = round(array_sum($expensesSeries), 2);
+            $profitTotal   = round($revenueTotal - $expensesTotal, 2);
+
+            // ------------------------------------------------------------
+            // SHIPMENT VOLUME (created vs delivered, per month)
+            // ------------------------------------------------------------
+            $createdRows = Shipment::query()
+                ->where('created_at', '>=', $start)
+                ->selectRaw('DATE(created_at) as d, COUNT(*) as c')
+                ->groupBy(DB::raw('DATE(created_at)'))
+                ->get();
+            $createdSeries = $this->sumByMonth($createdRows, 'd', 'c', $keys);
+
+            $deliveredRows = Shipment::query()
+                ->whereNotNull('date_delivered')
+                ->where('date_delivered', '>=', $start->toDateString())
+                ->selectRaw('date_delivered as d, COUNT(*) as c')
+                ->groupBy('date_delivered')
+                ->get();
+            $deliveredSeries = $this->sumByMonth($deliveredRows, 'd', 'c', $keys);
+
+            // ------------------------------------------------------------
+            // STATUS DISTRIBUTION
+            // ------------------------------------------------------------
+            $statusRows = Shipment::query()
+                ->leftJoin('shipment_statuses as ss', 'ss.id', '=', 'shipments.shipment_status_id')
+                ->selectRaw("COALESCE(ss.name, 'No status') as name, COUNT(*) as total")
+                ->groupBy(DB::raw("COALESCE(ss.name, 'No status')"))
+                ->orderByDesc('total')
                 ->get();
 
             $statusLabels = [];
             $statusSeries = [];
-            $statusColors = ['#465FFF', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899'];
+            $totalShipments = 0;
+            $deliveredTotal = 0;
+            $issuesTotal    = 0;
 
-            if ($statusData->isNotEmpty()) {
-                foreach ($statusData as $item) {
-                    $statusLabels[] = $item->shipmentStatus?->name ?? 'Unknown';
-                    $statusSeries[] = (int) $item->total;
-                }
-            } else {
-                $statusLabels = ['Pending', 'Shipped', 'Delivered', 'Cancelled'];
-                $statusSeries = [12, 25, 40, 8];
-            }
+            foreach ($statusRows as $row) {
+                $count = (int) $row->total;
+                $statusLabels[] = $row->name;
+                $statusSeries[] = $count;
+                $totalShipments += $count;
 
-            // ============================================================
-            // MONTHLY SHIPMENTS CHART (Last 6 Months)
-            // ============================================================
-            $shipmentData = Shipment::select(
-                DB::raw('MONTH(created_at) as month'),
-                DB::raw('YEAR(created_at) as year'),
-                DB::raw('COUNT(*) as total')
-            )
-                ->whereDate('created_at', '>=', now()->subMonths(6))
-                ->groupBy(DB::raw('YEAR(created_at)'), DB::raw('MONTH(created_at)'))
-                ->orderBy('year', 'asc')
-                ->orderBy('month', 'asc')
-                ->get();
-
-            $shipmentCategories = [];
-            $shipmentSeries = [];
-
-            if ($shipmentData->isNotEmpty()) {
-                foreach ($shipmentData as $item) {
-                    $shipmentCategories[] = $monthNames[$item->month - 1] . ' ' . $item->year;
-                    $shipmentSeries[] = (int) $item->total;
-                }
-            } else {
-                for ($i = 5; $i >= 0; $i--) {
-                    $date = now()->subMonths($i);
-                    $shipmentCategories[] = $monthNames[$date->month - 1] . ' ' . $date->year;
-                    $shipmentSeries[] = rand(10, 50);
+                if (strcasecmp($row->name, 'Delivered') === 0) {
+                    $deliveredTotal += $count;
+                } elseif ($this->isIssueStatus($row->name)) {
+                    $issuesTotal += $count;
                 }
             }
+            $activeShipments = max(0, $totalShipments - $deliveredTotal - $issuesTotal);
 
-            // ============================================================
-            // TOP CITIES (from users table)
-            // ============================================================
-            $topCities = User::select('city_id', DB::raw('COUNT(*) as total'))
-                ->whereNotNull('city_id')
-                ->groupBy('city_id')
-                ->with('city')
-                ->orderBy('total', 'desc')
-                ->limit(5)
-                ->get();
+            // ------------------------------------------------------------
+            // DELIVERY PERFORMANCE (delivered inside the selected period)
+            // ------------------------------------------------------------
+            $delivered = Shipment::query()
+                ->whereNotNull('date_delivered')
+                ->where('date_delivered', '>=', $start->toDateString())
+                ->get(['id', 'created_at', 'date_delivered', 'expected_delivery_date']);
 
-            $cityLabels = [];
-            $citySeries = [];
-
-            if ($topCities->isNotEmpty()) {
-                foreach ($topCities as $item) {
-                    $cityLabels[] = $item->city?->city_name ?? 'Unknown';
-                    $citySeries[] = (int) $item->total;
+            $rated = 0;
+            $onTime = 0;
+            $days = [];
+            foreach ($delivered as $s) {
+                if ($s->created_at && $s->date_delivered) {
+                    $diff = $s->created_at->copy()->startOfDay()->diffInDays($s->date_delivered->copy()->startOfDay());
+                    $days[] = (int) abs($diff);
                 }
-            } else {
-                $cities = ['Lahore', 'Karachi', 'Islamabad', 'Rawalpindi', 'Faisalabad'];
-                for ($i = 0; $i < count($cities); $i++) {
-                    $cityLabels[] = $cities[$i];
-                    $citySeries[] = rand(5, 30);
+                if ($s->expected_delivery_date && $s->date_delivered) {
+                    $rated++;
+                    if ($s->date_delivered->copy()->startOfDay()->lte($s->expected_delivery_date->copy()->startOfDay())) {
+                        $onTime++;
+                    }
                 }
             }
-
-            // ============================================================
-            // DEBTORS OVERVIEW
-            // ============================================================
-            $debtorsStats = [
-                'total_debtors' => Debtor::count(),
-                'total_balance' => (float) Debtor::sum('balance'),
-                'total_receivable' => (float) Debtor::sum('receivable_cod'),
-                'total_paid' => (float) Debtor::sum('amount_due'),
+            $delivery = [
+                'delivered'    => $delivered->count(),
+                'rated'        => $rated,
+                'on_time'      => $onTime,
+                'on_time_rate' => $rated > 0 ? (int) round(($onTime / $rated) * 100) : null,
+                'avg_days'     => count($days) ? round(array_sum($days) / count($days), 1) : null,
             ];
 
-            // ============================================================
-            // RECENT ACTIVITIES
-            // ============================================================
-            $recentActivities = collect();
+            // ------------------------------------------------------------
+            // BUSINESS BY CITY (item value + company charges, excl. damaged/returned/cancelled)
+            // ------------------------------------------------------------
+            $cityRows = Shipment::query()
+                ->join('users as u', 'u.id', '=', 'shipments.user_id')
+                ->leftJoin('cities as c', 'c.id', '=', 'u.city_id')
+                ->leftJoin('shipment_statuses as ss', 'ss.id', '=', 'shipments.shipment_status_id')
+                ->where('shipments.created_at', '>=', $start)
+                ->whereRaw("LOWER(COALESCE(ss.name, '')) NOT LIKE ?", ['%damaged%'])
+                ->whereRaw("LOWER(COALESCE(ss.name, '')) NOT LIKE ?", ['%returned%'])
+                ->whereRaw("LOWER(COALESCE(ss.name, '')) NOT LIKE ?", ['%cancel%'])
+                ->selectRaw("COALESCE(c.city_name, 'Unassigned') as city, SUM(shipments.item_value_pkr + shipments.company_charges) as business, COUNT(*) as shipments_count")
+                ->groupBy(DB::raw("COALESCE(c.city_name, 'Unassigned')"))
+                ->orderByDesc('business')
+                ->limit(6)
+                ->get();
 
-            // Get recent vouchers
-            $vouchers = Voucher::with('creator')
-                ->where('is_deleted', false)
-                ->orderBy('created_at', 'desc')
+            // ------------------------------------------------------------
+            // RECEIVABLES (debtors with an open balance)
+            // ------------------------------------------------------------
+            $unpaid = Debtor::where('balance', '>', 0)->get(['id', 'balance', 'created_at']);
+            $outstanding = 0.0;
+            $aging = [0.0, 0.0, 0.0, 0.0]; // 0-30, 31-60, 61-90, 90+ days
+            foreach ($unpaid as $d) {
+                $balance = (float) $d->balance;
+                $outstanding += $balance;
+                $age = $d->created_at ? (int) abs($d->created_at->diffInDays(now())) : 0;
+                $bucket = $age <= 30 ? 0 : ($age <= 60 ? 1 : ($age <= 90 ? 2 : 3));
+                $aging[$bucket] += $balance;
+            }
+
+            $topDebtors = Debtor::with('user:id,name,pcode')
+                ->where('balance', '>', 0)
+                ->orderByDesc('balance')
                 ->limit(5)
                 ->get()
-                ->map(function ($voucher) {
-                    return [
-                        'id' => $voucher->id,
-                        'message' => $voucher->description ?? "Voucher {$voucher->voucher_no} created",
-                        'type' => 'voucher',
-                        'created_at' => $voucher->created_at,
-                        'user' => $voucher->creator?->name ?? 'System'
-                    ];
-                });
-
-            // Get recent shipments
-            $recentShipments = Shipment::with('user')
-                ->orderBy('created_at', 'desc')
-                ->limit(5)
-                ->get()
-                ->map(function ($shipment) {
-                    return [
-                        'id' => $shipment->id,
-                        'message' => "New shipment {$shipment->shipment_code} created",
-                        'type' => 'shipment',
-                        'created_at' => $shipment->created_at,
-                        'user' => $shipment->user?->name ?? 'System'
-                    ];
-                });
-
-            // Merge activities
-            $recentActivities = $vouchers->concat($recentShipments)
-                ->sortByDesc('created_at')
-                ->take(10)
+                ->map(fn($d) => [
+                    'id'          => $d->id,
+                    'invoice_no'  => $d->invoice_no,
+                    'customer'    => $d->user?->name ?? 'Unknown customer',
+                    'pcode'       => $d->user?->pcode,
+                    'balance'     => (float) $d->balance,
+                    'shipment_id' => $d->shipment_id,
+                ])
                 ->values();
 
-            // If no activities, add sample data
-            if ($recentActivities->isEmpty()) {
-                $recentActivities = collect([
-                    [
-                        'id' => 1,
-                        'message' => 'System ready - No activities yet',
-                        'type' => 'system',
-                        'created_at' => now(),
-                        'user' => 'System'
-                    ]
-                ]);
-            }
+            // ------------------------------------------------------------
+            // PAYMENTS RECEIVED (per month)
+            // ------------------------------------------------------------
+            $paymentRows = ShipmentPayment::query()
+                ->where('payment_date', '>=', $start->toDateString())
+                ->selectRaw('payment_date as d, SUM(amount) as t')
+                ->groupBy('payment_date')
+                ->get();
+            $paymentSeries = $this->sumByMonth($paymentRows, 'd', 't', $keys);
 
-            // ============================================================
-            // MONTHLY TREND (Revenue vs Shipments)
-            // ============================================================
-            $trendData = [];
-            for ($i = 5; $i >= 0; $i--) {
-                $date = now()->subMonths($i);
-                $month = $date->month;
-                $year = $date->year;
+            // ------------------------------------------------------------
+            // CUSTOMERS
+            // ------------------------------------------------------------
+            $customers = User::where('role', 'user')->count();
+            $newCustomers = User::where('role', 'user')
+                ->where('created_at', '>=', now()->startOfMonth())
+                ->count();
 
-                $revenue = Invoice::whereMonth('date', $month)
-                    ->whereYear('date', $year)
-                    ->sum('amount_due') ?? 0;
+            // ------------------------------------------------------------
+            // RECENT ACTIVITY (vouchers, shipments, payments)
+            // ------------------------------------------------------------
+            $activities = collect();
 
-                $shipments = Shipment::whereMonth('created_at', $month)
-                    ->whereYear('created_at', $year)
-                    ->count() ?? 0;
+            Voucher::with('creator:id,name')
+                ->where('is_deleted', false)
+                ->latest()
+                ->limit(5)
+                ->get()
+                ->each(function ($v) use ($activities) {
+                    $activities->push([
+                        'key'        => 'voucher-' . $v->id,
+                        'type'       => 'voucher',
+                        'message'    => $v->description ?: "Voucher {$v->voucher_no} created",
+                        'user'       => $v->creator?->name ?? 'System',
+                        'created_at' => $v->created_at?->toIso8601String(),
+                        'ts'         => $v->created_at?->timestamp ?? 0,
+                    ]);
+                });
 
-                $trendData[] = [
-                    'month' => $monthNames[$month - 1] . ' ' . $year,
-                    'revenue' => (float) $revenue,
-                    'shipments' => (int) $shipments,
-                ];
-            }
+            Shipment::with('user:id,name')
+                ->latest()
+                ->limit(5)
+                ->get()
+                ->each(function ($s) use ($activities) {
+                    $activities->push([
+                        'key'        => 'shipment-' . $s->id,
+                        'type'       => 'shipment',
+                        'message'    => "New shipment {$s->shipment_code} created",
+                        'user'       => $s->user?->name ?? 'Unknown customer',
+                        'created_at' => $s->created_at?->toIso8601String(),
+                        'ts'         => $s->created_at?->timestamp ?? 0,
+                    ]);
+                });
 
+            ShipmentPayment::with('shipment.user:id,name')
+                ->latest()
+                ->limit(5)
+                ->get()
+                ->each(function ($p) use ($activities) {
+                    $code = $p->shipment?->shipment_code;
+                    $amount = number_format((float) $p->amount, 0);
+                    $activities->push([
+                        'key'        => 'payment-' . $p->id,
+                        'type'       => 'payment',
+                        'message'    => 'Payment of Rs ' . $amount . ($code ? " recorded for {$code}" : ' recorded')
+                            . ($p->payment_method ? " ({$p->payment_method})" : ''),
+                        'user'       => $p->shipment?->user?->name ?? 'Unknown customer',
+                        'created_at' => $p->created_at?->toIso8601String(),
+                        'ts'         => $p->created_at?->timestamp ?? 0,
+                    ]);
+                });
+
+            $recentActivities = $activities
+                ->sortByDesc('ts')
+                ->take(10)
+                ->map(function ($a) {
+                    unset($a['ts']);
+                    return $a;
+                })
+                ->values();
+
+            // ------------------------------------------------------------
+            // RESPONSE
+            // ------------------------------------------------------------
             return response()->json([
-                'stats' => $stats,
-                'charts' => [
-                    'revenue' => [
-                        'categories' => $revenueCategories,
-                        'series' => $revenueSeries,
+                'generated_at' => now()->toIso8601String(),
+                'months'       => $months,
+                'labels'       => $labels,
+
+                'kpis' => [
+                    'revenue' => array_merge(
+                        ['value' => $revenueTotal, 'series' => $revenueSeries],
+                        $this->trend($revenueSeries)
+                    ),
+                    'expenses' => [
+                        'value'  => $expensesTotal,
+                        'series' => $expensesSeries,
                     ],
-                    'shipments' => [
-                        'categories' => $shipmentCategories,
-                        'series' => $shipmentSeries,
+                    'net_profit' => array_merge(
+                        [
+                            'value'  => $profitTotal,
+                            'margin' => $revenueTotal != 0 ? round(($profitTotal / $revenueTotal) * 100, 1) : null,
+                            'series' => $profitSeries,
+                        ],
+                        $this->trend($profitSeries)
+                    ),
+                    'shipments' => array_merge(
+                        [
+                            'total'          => $totalShipments,
+                            'created_period' => array_sum($createdSeries),
+                            'series'         => $createdSeries,
+                        ],
+                        $this->trend($createdSeries)
+                    ),
+                    'receivables' => [
+                        'value' => round($outstanding, 2),
+                        'count' => $unpaid->count(),
+                    ],
+                    'customers' => [
+                        'total'         => $customers,
+                        'new_this_month' => $newCustomers,
+                    ],
+                    'active_shipments' => $activeShipments,
+                    'delivered_this_month' => $this->trend($deliveredSeries),
+                    'collected_this_month' => array_merge(
+                        ['series' => $paymentSeries],
+                        $this->trend($paymentSeries)
+                    ),
+                ],
+
+                'charts' => [
+                    'finance' => [
+                        'labels'     => $labels,
+                        'revenue'    => $revenueSeries,
+                        'expenses'   => $expensesSeries,
+                        'net_profit' => $profitSeries,
+                    ],
+                    'shipment_volume' => [
+                        'labels'    => $labels,
+                        'created'   => $createdSeries,
+                        'delivered' => $deliveredSeries,
                     ],
                     'status' => [
                         'labels' => $statusLabels,
                         'series' => $statusSeries,
-                        'colors' => $statusColors,
                     ],
-                    'top_cities' => [
-                        'labels' => $cityLabels,
-                        'series' => $citySeries,
+                    'cities' => [
+                        'labels'    => $cityRows->pluck('city')->values(),
+                        'series'    => $cityRows->map(fn($r) => round((float) $r->business, 2))->values(),
+                        'shipments' => $cityRows->map(fn($r) => (int) $r->shipments_count)->values(),
                     ],
-                    'trend' => $trendData,
+                    'aging' => [
+                        'labels' => ['0-30 days', '31-60 days', '61-90 days', '90+ days'],
+                        'series' => $this->round($aging),
+                    ],
                 ],
-                'debtors' => $debtorsStats,
+
+                'delivery'          => $delivery,
+                'top_debtors'       => $topDebtors,
                 'recent_activities' => $recentActivities,
             ]);
-        } catch (\Exception $e) {
-            \Log::error('Dashboard error: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error('Admin dashboard error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
-            // Return sample data on error
             return response()->json([
-                'stats' => [
-                    'total_users' => User::count(),
-                    'total_shipments' => Shipment::count(),
-                    'total_revenue' => (float) Invoice::sum('amount_due'),
-                    'pending_shipments' => 0,
-                    'total_debtors' => Debtor::count(),
-                    'total_debtors_balance' => (float) Debtor::sum('balance'),
-                    'total_vouchers' => Voucher::where('is_deleted', false)->count(),
-                    'total_payments' => (float) ShipmentPayment::sum('amount'),
-                ],
-                'charts' => [
-                    'revenue' => [
-                        'categories' => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
-                        'series' => [120000, 150000, 180000, 220000, 190000, 250000],
-                    ],
-                    'shipments' => [
-                        'categories' => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
-                        'series' => [15, 22, 28, 35, 30, 42],
-                    ],
-                    'status' => [
-                        'labels' => ['Pending', 'Shipped', 'Delivered', 'Cancelled'],
-                        'series' => [12, 25, 40, 8],
-                        'colors' => ['#F59E0B', '#465FFF', '#10B981', '#EF4444'],
-                    ],
-                    'top_cities' => [
-                        'labels' => ['Lahore', 'Karachi', 'Islamabad', 'Rawalpindi', 'Faisalabad'],
-                        'series' => [35, 28, 20, 18, 12],
-                    ],
-                    'trend' => [
-                        ['month' => 'Jan', 'revenue' => 120000, 'shipments' => 15],
-                        ['month' => 'Feb', 'revenue' => 150000, 'shipments' => 22],
-                        ['month' => 'Mar', 'revenue' => 180000, 'shipments' => 28],
-                        ['month' => 'Apr', 'revenue' => 220000, 'shipments' => 35],
-                        ['month' => 'May', 'revenue' => 190000, 'shipments' => 30],
-                        ['month' => 'Jun', 'revenue' => 250000, 'shipments' => 42],
-                    ],
-                ],
-                'debtors' => [
-                    'total_debtors' => Debtor::count(),
-                    'total_balance' => (float) Debtor::sum('balance'),
-                    'total_receivable' => (float) Debtor::sum('receivable_cod'),
-                    'total_paid' => (float) Debtor::sum('amount_due'),
-                ],
-                'recent_activities' => [
-                    [
-                        'id' => 1,
-                        'message' => 'Dashboard loaded successfully',
-                        'type' => 'system',
-                        'created_at' => now(),
-                        'user' => 'System'
-                    ]
-                ],
-            ]);
+                'message' => 'Failed to load dashboard data: ' . $e->getMessage(),
+            ], 500);
         }
+    }
+
+    // ================================================================
+    // Helpers
+    // ================================================================
+
+    /** ['2026-07' => 'Jul 26', ...] oldest to newest. */
+    private function monthBuckets(Carbon $start, int $months): array
+    {
+        $out = [];
+        $cursor = $start->copy();
+        for ($i = 0; $i < $months; $i++) {
+            $out[$cursor->format('Y-m')] = $cursor->format('M y');
+            $cursor->addMonthNoOverflow();
+        }
+        return $out;
+    }
+
+    /** Sum $valueKey of rows into month buckets (rows carry a date in $dateKey). */
+    private function sumByMonth($rows, string $dateKey, string $valueKey, array $keys): array
+    {
+        $out = array_fill_keys($keys, 0.0);
+        foreach ($rows as $row) {
+            $key = Carbon::parse($row->{$dateKey})->format('Y-m');
+            if (array_key_exists($key, $out)) {
+                $out[$key] += (float) $row->{$valueKey};
+            }
+        }
+        return $this->round(array_values($out));
+    }
+
+    private function round(array $values): array
+    {
+        return array_map(fn($v) => round((float) $v, 2), $values);
+    }
+
+    /** Current (latest) month, previous month and % change for a monthly series. */
+    private function trend(array $series): array
+    {
+        $n = count($series);
+        $current  = $n > 0 ? (float) $series[$n - 1] : 0.0;
+        $previous = $n > 1 ? (float) $series[$n - 2] : 0.0;
+
+        return [
+            'current'  => $current,
+            'previous' => $previous,
+            'change'   => $previous != 0.0 ? round((($current - $previous) / abs($previous)) * 100, 1) : null,
+        ];
+    }
+
+    private function isIssueStatus(string $name): bool
+    {
+        $n = strtolower($name);
+        return str_contains($n, 'damaged') || str_contains($n, 'returned') || str_contains($n, 'cancel');
     }
 }
