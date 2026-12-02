@@ -376,7 +376,10 @@ class ShipmentController extends Controller
             'search'   => 'nullable|string|min:1',
             'per_page' => 'nullable|integer|min:1|max:100',
         ]);
-        $query = User::query();
+
+        $query = User::query()
+            ->whereIn('status', ['verified', 'approved']);   // ← add this filter
+
         if ($request->search) {
             $search = $request->search;
             $query->where(function ($q) use ($search) {
@@ -385,7 +388,9 @@ class ShipmentController extends Controller
                     ->orWhere('pcode', 'like', "%{$search}%");
             });
         }
+
         $perPage = $request->per_page ?? 20;
+
         return response()->json($query->orderBy('name')->paginate($perPage));
     }
 

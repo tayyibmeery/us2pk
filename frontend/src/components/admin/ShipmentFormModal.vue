@@ -11,7 +11,7 @@
           </label>
           <div class="relative">
             <input type="text" v-model="userSearch" @input="onUserSearch" @focus="onUserSearchFocus"
-              placeholder="Search by name, email or pcode..."
+              placeholder="Search verified users by name, email or pcode..."
               class="dark:bg-dark-900 h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:border-brand-300 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30"
               :disabled="usersLoading" autocomplete="off" />
             <div v-if="showUserDropdown && filteredUsers.length > 0"
@@ -25,8 +25,13 @@
               </div>
             </div>
             <div v-else-if="showUserDropdown && !usersLoading && filteredUsers.length === 0 && userSearch.length > 0"
-              class="absolute z-50 mt-1 w-full rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800 shadow-lg p-4 text-center text-gray-500 dark:text-gray-400">
-              No users found
+              class="absolute z-50 mt-1 w-full rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800 shadow-lg p-4 text-center">
+              <p class="text-gray-500 dark:text-gray-400 text-sm">
+                No verified or approved users found
+              </p>
+              <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                Only verified or approved users can be assigned to shipments.
+              </p>
             </div>
           </div>
           <p v-if="usersLoading" class="text-xs text-gray-400 mt-1">
@@ -133,7 +138,7 @@
           </p>
         </div>
 
-        <!-- Hidden status field for creation - auto-set based on bought_by -->
+        <!-- Hidden status field for creation -->
         <input v-if="!isEdit" type="hidden" v-model="formData.shipment_status_id" />
 
         <!-- Expected Delivery Date (flatpickr) -->
@@ -520,6 +525,9 @@ const resetForm = () => {
   userSearch.value = ''
   showUserDropdown.value = false
   consolidationDateReached.value = null
+  // Clear cached users so the next open fetches a fresh, filtered list
+  allUsers.value = []
+  filteredUsers.value = []
 }
 
 const onUserSearch = () => {
@@ -579,6 +587,8 @@ const filterUsers = (query: string) => {
   showUserDropdown.value = true
 }
 
+// ✅ FIX: Only verified or approved users can be assigned to a shipment.
+// Pending users are hidden from the initial dropdown list.
 const fetchAllUsers = async () => {
   if (allUsers.value.length > 0) {
     filteredUsers.value = allUsers.value
@@ -589,7 +599,13 @@ const fetchAllUsers = async () => {
   usersLoading.value = true
   try {
     const response = await api.get('/admin/users', { params: { per_page: 1000 } })
-    allUsers.value = response.data.data || response.data || []
+    const raw = response.data.data || response.data || []
+
+    // Filter to only verified/approved users (exclude pending)
+    allUsers.value = raw.filter((u: any) =>
+      ['verified', 'approved'].includes(u.status)
+    )
+
     filteredUsers.value = allUsers.value
     showUserDropdown.value = true
   } catch (error) {
@@ -703,6 +719,8 @@ watch(() => props.initialData, (newVal) => {
 
     if (newVal.user) {
       userSearch.value = `${newVal.user.name} (${newVal.user.email})`
+      // Keep the current user available even if their status changed
+      // (prevents breaking the edit flow for older shipments)
       if (!allUsers.value.find(u => u.id === newVal.user?.id)) {
         allUsers.value.push(newVal.user)
       }
@@ -720,7 +738,6 @@ watch(() => props.initialData, (newVal) => {
     newImagePreviews.value = []
     imagesToDelete.value = []
 
-    // Fetch consolidation's date_reached to guard the Delivered status
     if ((newVal as any).consolidation_id) {
       fetchConsolidationDateReached((newVal as any).consolidation_id)
     } else {
