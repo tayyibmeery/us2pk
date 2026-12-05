@@ -2,9 +2,8 @@
   <Modal :isOpen="isOpen" size="full" @close="close">
     <template #body>
       <div class="no-scrollbar mt-2 relative w-full overflow-y-auto rounded-3xl bg-white p-4 dark:bg-gray-900 lg:p-8">
-        <!-- ...rest unchanged... -->
         <!-- Close (X) button -->
-        <button @click="close"
+        <button @click="close" type="button"
           class="transition-color absolute right-4 top-4 z-999 flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-400 hover:bg-gray-200 hover:text-gray-600 dark:bg-gray-700 dark:bg-white/[0.05] dark:text-gray-400 dark:hover:bg-white/[0.07] dark:hover:text-gray-300">
           <svg class="fill-current" width="20" height="20" viewBox="0 0 24 24" fill="none">
             <path fill-rule="evenodd" clip-rule="evenodd"
@@ -23,24 +22,28 @@
           </p>
         </div>
 
-        <!-- Form -->
-        <form @submit.prevent="handleSave" class="flex flex-col">
-          <div class="custom-scrollbar max-h-[65vh] overflow-y-auto px-2">
-            <slot name="fields" />
+        <!-- Scrollable area: top slot (e.g. payments) lives OUTSIDE the form -->
+        <div class="custom-scrollbar max-h-[70vh] overflow-y-auto px-2">
+          <div v-if="$slots.top">
+            <slot name="top" />
           </div>
 
-          <!-- Footer -->
-          <div class="flex flex-col sm:flex-row items-center gap-3 px-2 mt-6 sm:justify-end">
-            <button type="button" @click="close"
-              class="flex w-full justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-white/[0.03] sm:w-auto">
-              {{ cancelLabel }}
-            </button>
-            <button type="submit" :disabled="loading"
-              class="flex w-full justify-center rounded-lg bg-brand-500 px-6 py-2.5 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50 sm:w-auto">
-              {{ loading ? 'Saving...' : saveLabel }}
-            </button>
-          </div>
-        </form>
+          <form id="form-modal-form" @submit.prevent="handleSave" class="flex flex-col">
+            <slot name="fields" />
+          </form>
+        </div>
+
+        <!-- Footer -->
+        <div class="flex flex-col sm:flex-row items-center gap-3 px-2 mt-6 sm:justify-end">
+          <button type="button" @click="close"
+            class="flex w-full justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-white/[0.03] sm:w-auto">
+            {{ cancelLabel }}
+          </button>
+          <button type="submit" form="form-modal-form" :disabled="loading"
+            class="flex w-full justify-center rounded-lg bg-brand-500 px-6 py-2.5 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50 sm:w-auto">
+            {{ loading ? 'Saving...' : saveLabel }}
+          </button>
+        </div>
       </div>
     </template>
   </Modal>
@@ -49,7 +52,6 @@
 <script setup lang="ts">
 import Modal from '@/components/Modal.vue'
 
-// ✅ Single, clean props definition with defaults
 const props = withDefaults(
   defineProps<{
     isOpen: boolean

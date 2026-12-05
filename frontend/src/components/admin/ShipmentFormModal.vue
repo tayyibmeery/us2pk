@@ -2,6 +2,18 @@
   <FormModal :isOpen="isOpen" :title="formData.id ? 'Edit Shipment' : 'Add Shipment'"
     :subtitle="formData.id ? 'Update the shipment details below.' : 'Fill in the details to add a new shipment.'"
     :saveLabel="formData.id ? 'Update' : 'Create'" :loading="saving" @close="close" @save="save">
+
+    <!-- ✅ Payments section — shown ONLY when editing an existing shipment -->
+    <template #top>
+      <div v-if="isEdit && initialData?.id">
+        <ShipmentPayments :shipment-id="initialData.id" :total-payable="paymentStats.totalPayable"
+          :total-received="paymentStats.totalReceived" :receivable-cod="paymentStats.receivableCod"
+          :delivery-charges="paymentStats.deliveryCharges" :is-delivered="paymentStats.isDelivered" :compact="true"
+          @paymentChanged="handlePaymentChanged" />
+        <hr class="my-8 border-gray-200 dark:border-gray-700" />
+      </div>
+    </template>
+
     <template #fields>
       <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <!-- User - Searchable Dropdown -->
@@ -313,6 +325,7 @@ import { ref, watch, nextTick, computed, onMounted, onUnmounted } from 'vue'
 import flatpickr from 'flatpickr'
 import 'flatpickr/dist/flatpickr.css'
 import FormModal from '@/components/common/FormModal.vue'
+import ShipmentPayments from '@/components/shipments/ShipmentPayments.vue'
 import api from '@/services/api'
 import { usePaymentMethodStore } from '@/stores/paymentMethodStore'
 import { useSiteStore } from '@/stores/siteStore'
@@ -368,6 +381,15 @@ const statuses = ref<any[]>([])
 const statusesLoading = ref(false)
 const localCouriers = ref<any[]>([])
 const localCouriersLoading = ref(false)
+
+// ✅ Payment summary — feeds <ShipmentPayments /> and updates after any payment change
+const paymentStats = ref({
+  totalPayable: 0,
+  totalReceived: 0,
+  receivableCod: 0,
+  deliveryCharges: 0,
+  isDelivered: false,
+})
 
 // ─── Consolidation guard for Delivered status ─────────────────────
 const consolidationDateReached = ref<string | null>(null)
@@ -528,6 +550,14 @@ const resetForm = () => {
   // Clear cached users so the next open fetches a fresh, filtered list
   allUsers.value = []
   filteredUsers.value = []
+  // ✅ Reset payment summary
+  paymentStats.value = {
+    totalPayable: 0,
+    totalReceived: 0,
+    receivableCod: 0,
+    deliveryCharges: 0,
+    isDelivered: false,
+  }
 }
 
 const onUserSearch = () => {
@@ -587,7 +617,7 @@ const filterUsers = (query: string) => {
   showUserDropdown.value = true
 }
 
-// ✅ FIX: Only verified or approved users can be assigned to a shipment.
+// ✅ Only verified or approved users can be assigned to a shipment.
 // Pending users are hidden from the initial dropdown list.
 const fetchAllUsers = async () => {
   if (allUsers.value.length > 0) {
@@ -689,12 +719,44 @@ const fetchLookupData = async () => {
   }
 }
 
+// ✅ Re-fetch the shipment after a payment change so the summary stays fresh
+async function refreshShipmentStats() {
+  if (!props.initialData?.id) return
+  try {
+    const res = await api.get(`/admin/shipments/${props.initialData.id}`)
+    const s: any = res.data?.data ?? res.data ?? {}
+    paymentStats.value = {
+      totalPayable: Number(s.total) || 0,
+      totalReceived: Number(s.received_amount) || 0,
+      receivableCod: Number(s.receivable_cod) || 0,
+      deliveryCharges: Number(s.delivery_charges) || 0,
+      isDelivered: !!s.date_delivered,
+    }
+    // keep the read-only field in sync
+    if (s.received_amount !== undefined) {
+      formData.value.received_amount = Number(s.received_amount) || 0
+    }
+  } catch (e) {
+    console.warn('Failed to refresh shipment payment stats', e)
+  }
+}
+
+// ✅ Called by <ShipmentPayments @paymentChanged />
+async function handlePaymentChanged() {
+  await refreshShipmentStats()
+  // Notify DataTable so it refreshes the list behind the modal (won't close it)
+  emit('saved')
+}
+
 watch(() => props.isOpen, async (open) => {
   if (open) {
     await fetchAllUsers()
     await fetchLookupData()
     await nextTick()
     syncDatePickerValue()
+    if (props.initialData?.id) {
+      await refreshShipmentStats()
+    }
   } else {
     showUserDropdown.value = false
   }
@@ -742,6 +804,16 @@ watch(() => props.initialData, (newVal) => {
       fetchConsolidationDateReached((newVal as any).consolidation_id)
     } else {
       consolidationDateReached.value = null
+    }
+
+    // ✅ Seed the payment summary from the row we were given
+    const anyNew: any = newVal
+    paymentStats.value = {
+      totalPayable: Number(anyNew.total) || 0,
+      totalReceived: Number(anyNew.received_amount) || 0,
+      receivableCod: Number(anyNew.receivable_cod) || 0,
+      deliveryCharges: Number(newVal.delivery_charges) || 0,
+      isDelivered: !!anyNew.date_delivered,
     }
 
     nextTick(() => {

@@ -75,12 +75,16 @@
       </div>
 
       <!-- Payments (hidden form on this page) -->
-      <div class="mb-6">
-        <ShipmentPayments v-if="shipment.id && !isDamaged" :shipmentId="shipment.id"
-          :totalPayable="Number(shipment.total || 0)" :totalReceived="Number(shipment.received_amount || 0)"
-          :amountDue="Number(shipment.amount_due || 0)" :receivableCod="Number(shipment.receivable_cod || 0)"
-          :isDelivered="!!shipment.date_delivered" :hideForm="true" @paymentChanged="refreshShipmentData" />
-      </div>
+      <<!-- Payments (hidden form + read-only table on this page) -->
+        <div class="mb-6">
+          <ShipmentPayments v-if="shipment.id && !isDamaged" :shipmentId="shipment.id"
+            :totalPayable="Number(shipment.total || 0)" :totalReceived="Number(shipment.received_amount || 0)"
+            :amountDue="Number(shipment.amount_due || 0)" :receivableCod="Number(shipment.receivable_cod || 0)"
+            :isDelivered="!!shipment.date_delivered" :hideForm="true" :hideActions="true"
+            @paymentChanged="refreshShipmentData" />
+        </div>
+
+
 
       <!-- Detail Cards Grid -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">

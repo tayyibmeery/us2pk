@@ -1,9 +1,56 @@
 <template>
-  <div class="mt-6">
+  <div class="mt-2">
     <h3 class="text-lg font-semibold mb-3">Payments</h3>
 
-    <!-- Summary Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+    <!-- ✅ COMPACT summary (edit-modal mode) — inline row, one line on wide screens -->
+    <div v-if="compact"
+      class="flex flex-wrap items-center gap-x-5 gap-y-2 mb-5 pb-3 text-sm border-b border-gray-200 dark:border-gray-700">
+      <div class="flex items-center gap-1.5">
+        <span class="text-gray-500 dark:text-gray-400">Amount Due:</span>
+        <span class="font-semibold text-gray-800 dark:text-white/90">{{ formatCurrency(totalPayable) }}</span>
+      </div>
+
+      <span class="hidden sm:inline text-gray-300 dark:text-gray-600">|</span>
+
+      <div class="flex items-center gap-1.5">
+        <span class="text-gray-500 dark:text-gray-400">Amount Paid:</span>
+        <span class="font-semibold text-gray-800 dark:text-white/90">{{ formatCurrency(totalReceived) }}</span>
+      </div>
+
+      <span class="hidden sm:inline text-gray-300 dark:text-gray-600">|</span>
+
+      <div class="flex items-center gap-1.5">
+        <span class="text-gray-500 dark:text-gray-400">COD Amount:</span>
+        <span class="font-semibold"
+          :class="remaining > 0 ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'">
+          {{ remaining > 0 ? formatCurrency(remaining) : 'Nil' }}
+        </span>
+      </div>
+
+      <span class="hidden sm:inline text-gray-300 dark:text-gray-600">|</span>
+
+      <div class="flex items-center gap-1.5">
+        <span class="text-gray-500 dark:text-gray-400">Payment Status:</span>
+        <span v-if="remaining <= 0"
+          class="inline-flex items-center gap-1 rounded-full bg-green-50 dark:bg-green-500/10 px-2 py-0.5 text-xs font-medium text-green-700 dark:text-green-400">
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+          </svg>
+          Cleared
+        </span>
+        <span v-else
+          class="inline-flex items-center gap-1 rounded-full bg-amber-50 dark:bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          Partially Paid
+        </span>
+      </div>
+    </div>
+
+    <!-- Default summary cards (non-compact) -->
+    <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
       <div class="bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
         <p class="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">Amount Due</p>
         <p class="text-xl font-bold text-gray-800 dark:text-white/90">{{ formatCurrency(totalPayable) }}</p>
@@ -41,8 +88,9 @@
       </div>
     </div>
 
-    <!-- Add Payment Form -->
-    <div class="mb-6 p-5 border border-gray-200 dark:border-gray-700 rounded-xl bg-white dark:bg-gray-800/30 shadow-sm">
+    <!-- Add Payment Form (hidden on view page) -->
+    <div v-if="!hideForm"
+      class="mb-6 p-5 border border-gray-200 dark:border-gray-700 rounded-xl bg-white dark:bg-gray-800/30 shadow-sm">
       <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-4">Add a Payment</h4>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
 
@@ -92,7 +140,7 @@
             class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent" />
         </div>
 
-        <!-- ✅ NEW: Actual Courier Charges Field -->
+        <!-- Actual Courier Charges Field -->
         <div v-if="newPayment.payment_method === 'Cash on Delivery' && canRecordCOD"
           class="sm:col-span-2 p-4 bg-gray-50 dark:bg-gray-900/50 rounded-lg border border-gray-200 dark:border-gray-700">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -117,35 +165,35 @@
             class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent"></textarea>
         </div>
       </div>
-      <button @click="addPayment" :disabled="submitting || !newPayment.amount || !newPayment.payment_date"
+      <button type="button" @click="addPayment" :disabled="submitting || !newPayment.amount || !newPayment.payment_date"
         class="mt-4 bg-brand-500 text-white px-5 py-2 rounded-lg hover:bg-brand-600 transition disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium">
         <span v-if="submitting">Saving…</span>
         <span v-else>Add Payment</span>
       </button>
     </div>
 
-    <!-- Payment Table -->
+    <!-- Payment Table (smaller font) -->
     <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/30">
-      <table class="min-w-full text-sm">
+      <table class="min-w-full text-xs">
         <thead class="bg-gray-100 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
           <tr>
             <th
-              class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              class="px-4 py-3 text-left text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
               Date</th>
             <th
-              class="px-4 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              class="px-4 py-3 text-right text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
               Amount (PKR)</th>
             <th
-              class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              class="px-4 py-3 text-left text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
               Method</th>
             <th
-              class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              class="px-4 py-3 text-left text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
               Reference</th>
             <th
-              class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              class="px-4 py-3 text-left text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
               Notes</th>
-            <th
-              class="px-4 py-3 text-center text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+            <th v-if="!hideActions"
+              class="px-4 py-3 text-center text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
               Actions</th>
           </tr>
         </thead>
@@ -161,7 +209,7 @@
             <td class="px-4 py-3 max-w-xs truncate text-gray-600 dark:text-gray-400" :title="payment.notes">
               {{ payment.notes || '—' }}
             </td>
-            <td class="px-4 py-3 text-center">
+            <td v-if="!hideActions" class="px-4 py-3 text-center">
               <button @click="editPayment(payment)"
                 class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 mr-3 transition">Edit</button>
               <button @click="openDeleteModal(payment.id)"
@@ -169,10 +217,14 @@
             </td>
           </tr>
           <tr v-if="!payments.length && !store.loading">
-            <td colspan="6" class="py-6 text-center text-gray-400 dark:text-gray-500">No payments recorded yet.</td>
+            <td :colspan="hideActions ? 5 : 6" class="py-6 text-center text-gray-400 dark:text-gray-500">
+              No payments recorded yet.
+            </td>
           </tr>
           <tr v-if="store.loading">
-            <td colspan="6" class="py-6 text-center text-gray-400 dark:text-gray-500">Loading payments…</td>
+            <td :colspan="hideActions ? 5 : 6" class="py-6 text-center text-gray-400 dark:text-gray-500">
+              Loading payments…
+            </td>
           </tr>
         </tbody>
         <tfoot class="bg-gray-50 dark:bg-gray-800/80 border-t border-gray-200 dark:border-gray-700">
@@ -181,7 +233,7 @@
             <td class="px-4 py-3 text-right font-semibold text-gray-800 dark:text-white/90">
               {{ formatNumber(totalReceived) }}
             </td>
-            <td colspan="4"></td>
+            <td :colspan="hideActions ? 3 : 4"></td>
           </tr>
           <tr class="border-t border-gray-200 dark:border-gray-700">
             <td class="px-4 py-3 text-right font-medium text-gray-700 dark:text-gray-300" colspan="1">COD Balance</td>
@@ -195,76 +247,95 @@
               </span>
               <span v-else class="font-semibold text-red-600 dark:text-red-400">{{ formatNumber(remaining) }} due</span>
             </td>
-            <td colspan="4"></td>
+            <td :colspan="hideActions ? 3 : 4"></td>
           </tr>
         </tfoot>
       </table>
     </div>
 
-    <!-- Edit Modal -->
-    <div v-if="editing" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div class="bg-white dark:bg-gray-800 rounded-xl shadow-xl max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
-        <div class="flex justify-between items-center mb-4">
-          <h3 class="text-lg font-semibold">Edit Payment</h3>
-          <button @click="editing = false" class="text-gray-500 hover:text-gray-700 text-2xl leading-none">×</button>
-        </div>
-        <div class="space-y-4">
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Amount (PKR)</label>
-            <input v-model.number="editForm.amount" type="number" step="0.01" placeholder="0.00"
-              class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent" />
+    <!-- Edit Payment Modal (teleported so it floats above the shipment modal) -->
+    <teleport to="body">
+      <div v-if="editing" class="fixed inset-0 z-[100001] flex items-center justify-center bg-black/50 p-4">
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-xl max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
+          <div class="flex justify-between items-center mb-4">
+            <h3 class="text-lg font-semibold">Edit Payment</h3>
+            <button @click="editing = false" class="text-gray-500 hover:text-gray-700 text-2xl leading-none">×</button>
           </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Payment Date</label>
-            <div class="relative">
-              <input :ref="el => { if (el) datePickerRefs.edit_payment_date = el }" v-model="editForm.payment_date"
-                type="text"
-                class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 pr-10 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent"
-                placeholder="Select date" readonly />
-              <span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none">
-                <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                  <path fill-rule="evenodd"
-                    d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z"
-                    clip-rule="evenodd" />
-                </svg>
-              </span>
+          <div class="space-y-4">
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Amount (PKR)</label>
+              <input v-model.number="editForm.amount" type="number" step="0.01" placeholder="0.00"
+                class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent" />
             </div>
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Payment Method</label>
-            <select v-model="editForm.payment_method"
-              class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent">
-              <option value="">Select a method</option>
-              <option v-for="method in paymentMethods" :key="method.id" :value="method.name"
-                :disabled="method.name === 'Cash on Delivery' && !canRecordCOD && editForm.payment_method !== 'Cash on Delivery'">
-                {{ method.name }}
-              </option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Reference Number</label>
-            <input v-model="editForm.reference_number" placeholder="e.g. TXN12345"
-              class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Notes</label>
-            <textarea v-model="editForm.notes" rows="2" placeholder="Optional notes"
-              class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent"></textarea>
-          </div>
-          <div class="flex justify-end gap-2">
-            <button @click="editing = false"
-              class="border px-4 py-2 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition">Cancel</button>
-            <button @click="updatePayment"
-              class="bg-brand-500 text-white px-4 py-2 rounded-lg hover:bg-brand-600 transition">Save Changes</button>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Payment Date</label>
+              <div class="relative">
+                <input :ref="el => { if (el) datePickerRefs.edit_payment_date = el }" v-model="editForm.payment_date"
+                  type="text"
+                  class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 pr-10 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent"
+                  placeholder="Select date" readonly />
+                <span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none">
+                  <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd"
+                      d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z"
+                      clip-rule="evenodd" />
+                  </svg>
+                </span>
+              </div>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Payment Method</label>
+              <select v-model="editForm.payment_method"
+                class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent">
+                <option value="">Select a method</option>
+                <option v-for="method in paymentMethods" :key="method.id" :value="method.name"
+                  :disabled="method.name === 'Cash on Delivery' && !canRecordCOD && editForm.payment_method !== 'Cash on Delivery'">
+                  {{ method.name }}
+                </option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Reference Number</label>
+              <input v-model="editForm.reference_number" placeholder="e.g. TXN12345"
+                class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent" />
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Notes</label>
+              <textarea v-model="editForm.notes" rows="2" placeholder="Optional notes"
+                class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent"></textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button @click="editing = false"
+                class="border px-4 py-2 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition">Cancel</button>
+              <button @click="updatePayment"
+                class="bg-brand-500 text-white px-4 py-2 rounded-lg hover:bg-brand-600 transition">Save Changes</button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </teleport>
 
     <!-- Delete Confirmation Modal -->
-    <ConfirmationModal :isOpen="deleteModalOpen" :title="'Delete Payment'"
-      :message="'Are you sure you want to delete this payment record? This action cannot be undone.'"
-      :loading="deleting" @confirm="confirmDelete" @cancel="cancelDelete" />
+    <teleport to="body">
+      <div v-if="deleteModalOpen" class="fixed inset-0 z-[100002] flex items-center justify-center bg-black/50 p-4">
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-xl max-w-sm w-full p-6">
+          <h3 class="text-lg font-semibold text-gray-800 dark:text-white mb-2">Delete Payment</h3>
+          <p class="text-sm text-gray-600 dark:text-gray-400 mb-5">
+            Are you sure you want to delete this payment record? This action cannot be undone.
+          </p>
+          <div class="flex justify-end gap-2">
+            <button @click="cancelDelete" :disabled="deleting"
+              class="px-4 py-2 border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition disabled:opacity-50">
+              Cancel
+            </button>
+            <button @click="confirmDelete" :disabled="deleting"
+              class="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition disabled:opacity-50">
+              {{ deleting ? 'Deleting...' : 'Delete' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </teleport>
   </div>
 </template>
 
@@ -273,7 +344,6 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useShipmentPaymentStore } from '@/stores/shipmentPaymentStore';
 import { usePaymentMethodStore } from '@/stores/paymentMethodStore';
 import { useToast } from '@/composables/useToast';
-import ConfirmationModal from '@/components/common/ConfirmationModal.vue';
 import flatpickr from 'flatpickr';
 import 'flatpickr/dist/flatpickr.css';
 
@@ -283,8 +353,14 @@ const props = defineProps<{
   totalReceived?: number;
   amountDue?: number;
   receivableCod?: number;
-  deliveryCharges?: number; // ✅ NEW: Pass the initial courier fee
-  isDelivered?: boolean;   // NEW: guards COD payments until delivery
+  deliveryCharges?: number;
+  isDelivered?: boolean;
+  /** Hide the "Add a Payment" form (read-only view mode) */
+  hideForm?: boolean;
+  /** Hide the Edit/Delete action buttons from the history table */
+  hideActions?: boolean;
+  /** Render the 4 summary fields as one compact inline row */
+  compact?: boolean;
 }>();
 
 const totalPayable = computed(() => props.totalPayable ?? 0);
@@ -293,7 +369,6 @@ const amountDue = computed(() => props.amountDue ?? 0);
 const receivableCod = computed(() => props.receivableCod ?? 0);
 const remaining = computed(() => totalPayable.value - totalReceived.value);
 
-// NEW: allow COD only after delivery
 const canRecordCOD = computed(() => !!props.isDelivered);
 
 const paymentMethodStore = usePaymentMethodStore();
@@ -366,7 +441,7 @@ const newPayment = ref({
   payment_method: '',
   reference_number: '',
   notes: '',
-  actual_courier_charges: 0, // ✅ NEW
+  actual_courier_charges: 0,
 });
 
 const submitting = ref(false);
@@ -374,7 +449,7 @@ const editing = ref(false);
 const editForm = ref<any>({});
 const editId = ref<number | null>(null);
 
-// ✅ NEW: Live calculation for Net Remittance
+// Live calculation for Net Remittance
 const netRemittance = computed(() => {
   const gross = newPayment.value.amount || 0;
   const charges = newPayment.value.actual_courier_charges || 0;
@@ -385,7 +460,7 @@ const netRemittance = computed(() => {
 watch(() => newPayment.value.payment_method, (val) => {
   if (val === 'Cash on Delivery') {
     newPayment.value.actual_courier_charges = props.deliveryCharges || 0;
-    newPayment.value.amount = remaining.value; // Pre-fill gross amount
+    newPayment.value.amount = remaining.value;
   }
 });
 

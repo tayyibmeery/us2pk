@@ -83,22 +83,6 @@
             </svg>
           </router-link>
 
-          <!-- ✅ Quick Pay Action -->
-          <button v-if="!showTrashed" @click="openQuickPay(item)"
-            class="flex h-8 w-8 items-center justify-center rounded-lg transition" :class="Number(item.receivable_cod) > 0
-              ? 'text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 dark:hover:text-red-400'
-              : (Number(item.amount_due) > 0
-                ? 'text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-400'
-                : 'text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-500/10 dark:hover:text-blue-400')" :title="Number(item.receivable_cod) > 0
-                  ? 'Collect COD'
-                  : (Number(item.amount_due) > 0 ? 'Record Payment' : 'Manage Payments')">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
-              <line x1="12" y1="1" x2="12" y2="23"></line>
-              <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
-            </svg>
-          </button>
-
           <button v-if="!showTrashed" @click="edit(item)"
             class="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition hover:bg-brand-50 hover:text-brand-600 dark:hover:bg-brand-500/10 dark:hover:text-brand-400"
             title="Edit">
@@ -131,25 +115,46 @@
       </template>
 
       <template #cell-status="{ item }">
-        <div class="flex items-center gap-2">
-          <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium"
-            :class="statusBadgeClass(item.shipment_status?.name || '')">
-            <span class="h-1.5 w-1.5 rounded-full" :class="statusDotClass(item.shipment_status?.name || '')"></span>
-            {{ item.shipment_status?.name || 'Unknown' }}
-          </span>
-          <select v-if="!showTrashed"
-            @change="updateStatus(item.id, Number(($event.target as HTMLSelectElement).value))"
-            class="h-6 rounded border border-gray-200 bg-white text-xs dark:border-gray-700 dark:bg-gray-800">
+        <!-- Editable: colored pill-select -->
+        <div v-if="!showTrashed"
+          class="relative inline-flex items-center max-w-[120px] rounded-full transition-colors focus-within:ring-2 focus-within:ring-brand-500 focus-within:ring-offset-1 dark:focus-within:ring-offset-gray-900"
+          :class="statusBadgeClass(item.shipment_status?.name || '')">
+          <select :value="item.shipment_status_id"
+            @change="updateStatus(item, Number(($event.target as HTMLSelectElement).value))"
+            class="w-full cursor-pointer appearance-none truncate bg-transparent border-0 pl-2.5 pr-6 py-1 text-xs font-medium text-inherit focus:outline-none">
             <option v-for="status in statusOptions" :key="status.id" :value="status.id"
-              :selected="status.id === item.shipment_status_id">
+              class="bg-white text-gray-800 dark:bg-gray-800 dark:text-white">
               {{ status.name }}
             </option>
           </select>
+
+          <svg class="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 opacity-70"
+            viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd"
+              d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
+              clip-rule="evenodd" />
+          </svg>
         </div>
+
+        <!-- Read-only badge (trashed view) -->
+        <span v-else
+          class="inline-flex items-center gap-1.5 max-w-[120px] truncate rounded-full px-2.5 py-0.5 text-xs font-medium"
+          :class="statusBadgeClass(item.shipment_status?.name || '')">
+          <span class="h-1.5 w-1.5 flex-shrink-0 rounded-full"
+            :class="statusDotClass(item.shipment_status?.name || '')"></span>
+          <span class="truncate">{{ item.shipment_status?.name || 'Unknown' }}</span>
+        </span>
       </template>
 
       <template #cell-total="{ item }">
         <span class="font-mono">{{ formatCurrency(item.total) }}</span>
+      </template>
+      <template #cell-cod="{ item }">
+        <span class="font-mono text-sm font-medium" :class="Number(item.receivable_cod) > 0
+          ? 'text-red-600 dark:text-red-400'
+          : 'text-green-600 dark:text-green-400'">
+          {{ formatCurrency(item.receivable_cod) }}
+        </span>
       </template>
 
       <template #cell-user="{ item }">
@@ -157,156 +162,23 @@
       </template>
     </DataTable>
   </div>
-
-  <!-- ✅ FULL Quick Pay Modal -->
-  <div v-if="quickPayModalOpen"
-    class="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 pt-20 overflow-y-auto">
-    <div class="bg-white dark:bg-gray-800 rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-      <div class="p-6">
-        <div class="flex justify-between items-center mb-4">
-          <h3 class="text-lg font-semibold text-gray-800 dark:text-white">
-            Record Payment - {{ quickPayShipment?.shipment_code }}
-          </h3>
-          <button @click="quickPayModalOpen = false"
-            class="text-gray-500 hover:text-gray-700 text-2xl leading-none">&times;</button>
-        </div>
-
-        <!-- ✅ Summary Breakdown -->
-        <div class="mb-5 bg-gray-50 dark:bg-gray-800/50 rounded-xl p-4 border border-gray-200 dark:border-gray-700">
-          <div class="flex justify-between items-center py-1">
-            <span class="text-sm text-gray-500 dark:text-gray-400">Total Payable</span>
-            <span
-              class="font-medium text-gray-800 dark:text-gray-200">{{ formatCurrency(quickPayShipment?.total) }}</span>
-          </div>
-          <div class="flex justify-between items-center py-1">
-            <span class="text-sm text-gray-500 dark:text-gray-400">Already Paid</span>
-            <span
-              class="font-medium text-gray-800 dark:text-gray-200">{{ formatCurrency(quickPayShipment?.received_amount) }}</span>
-          </div>
-          <div class="flex justify-between items-center py-2 mt-1 border-t border-gray-200 dark:border-gray-700">
-            <span class="text-sm font-bold text-gray-700 dark:text-gray-300">Remaining to Collect</span>
-            <span class="text-xl font-bold text-brand-600 dark:text-brand-400">
-              {{ formatCurrency(Math.max(0, Number(quickPayShipment?.total || 0) - Number(quickPayShipment?.received_amount || 0))) }}
-            </span>
-          </div>
-        </div>
-
-        <div class="space-y-4">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <!-- Amount -->
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Amount (PKR)</label>
-              <input v-model.number="quickPayAmount" type="number" step="0.01"
-                class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent"
-                placeholder="0.00" />
-            </div>
-
-            <!-- Payment Date -->
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Payment Date</label>
-              <div class="relative">
-                <input ref="quickPayDateInput" v-model="quickPayDate" type="text"
-                  class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 pr-10 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent"
-                  placeholder="Select date" readonly />
-                <span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none">
-                  <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                    <path fill-rule="evenodd"
-                      d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z"
-                      clip-rule="evenodd" />
-                  </svg>
-                </span>
-              </div>
-            </div>
-
-            <!-- Payment Method -->
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Payment Method</label>
-              <select v-model="quickPayMethod"
-                class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent">
-                <option value="">Select method</option>
-                <option v-for="method in paymentMethods" :key="method.id" :value="method.name"
-                  :disabled="method.name === 'Cash on Delivery' && !quickPayShipment?.date_delivered">
-                  {{ method.name }}
-                  <template v-if="method.name === 'Cash on Delivery' && !quickPayShipment?.date_delivered"> (available
-                    after delivery)</template>
-                </option>
-              </select>
-            </div>
-
-            <!-- Reference Number -->
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Reference Number</label>
-              <input v-model="quickPayReference" placeholder="e.g. TXN12345"
-                class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent" />
-            </div>
-          </div>
-
-          <!-- ✅ NEW: Actual Courier Charges Field -->
-          <div v-if="quickPayMethod === 'Cash on Delivery' && quickPayShipment?.date_delivered"
-            class="p-4 bg-gray-50 dark:bg-gray-900/50 rounded-lg border border-gray-200 dark:border-gray-700">
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Actual Courier Charges (PKR)
-            </label>
-            <input v-model.number="quickPayCourierCharges" type="number" step="0.01" min="0"
-              class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent" />
-            <p class="text-xs text-gray-500 mt-2">
-              This will update the shipment's courier fee and deduct it from the COD remittance.
-            </p>
-
-            <div
-              class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700 flex justify-between font-bold text-brand-600 dark:text-brand-400">
-              <span>Net Amount to be Deposited in Bank:</span>
-              <span>{{ formatCurrency(quickPayNetRemittance) }}</span>
-            </div>
-          </div>
-
-          <!-- Notes -->
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Notes</label>
-            <textarea v-model="quickPayNotes" rows="2" placeholder="Optional notes"
-              class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-transparent"></textarea>
-          </div>
-        </div>
-
-        <div class="flex justify-end gap-3 pt-6 mt-4 border-t border-gray-100 dark:border-gray-700">
-          <button @click="quickPayModalOpen = false" :disabled="submittingQuickPay"
-            class="px-4 py-2 border rounded-lg hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-700 transition disabled:opacity-50">
-            Cancel
-          </button>
-          <button @click="submitQuickPay"
-            :disabled="submittingQuickPay || !quickPayAmount || quickPayAmount <= 0 || !quickPayDate || !quickPayMethod"
-            class="inline-flex items-center gap-2 px-4 py-2 bg-brand-500 text-white rounded-lg hover:bg-brand-600 disabled:opacity-50 transition">
-            <span v-if="submittingQuickPay" class="inline-block animate-spin">⟳</span>
-            {{ submittingQuickPay ? 'Saving...' : 'Save Payment' }}
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, nextTick, watch } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import PageBreadcrumb from '@/components/common/PageBreadcrumb.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import ShipmentFormModal from '@/components/admin/ShipmentFormModal.vue'
 import { useShipmentStore } from '@/stores/shipmentStore'
 import { useShipmentStatusStore } from '@/stores/shipmentStatusStore'
-import { useShipmentPaymentStore } from '@/stores/shipmentPaymentStore'
-import { usePaymentMethodStore } from '@/stores/paymentMethodStore'
 import type { ColumnDefinition } from '@/types/table'
 import { useToastStore } from '@/stores/toastStore'
-import flatpickr from 'flatpickr'
-import 'flatpickr/dist/flatpickr.css'
 
 const shipmentStore = useShipmentStore()
 const statusStore = useShipmentStatusStore()
-const paymentStore = useShipmentPaymentStore()
-const paymentMethodStore = usePaymentMethodStore()
 const toastStore = useToastStore()
 
 const statusOptions = ref<{ id: number; name: string }[]>([])
-const paymentMethods = ref<any[]>([])
 const statusFilter = ref('')
 const showTrashed = ref(false)
 
@@ -315,99 +187,14 @@ const selectedIds = ref<number[]>([])
 const bulkStatusId = ref<number | string>('')
 const bulkUpdating = ref(false)
 
-// Quick Pay State
-const quickPayModalOpen = ref(false)
-const quickPayShipment = ref<any>(null)
-const quickPayAmount = ref<number | null>(null)
-const quickPayDate = ref(new Date().toISOString().split('T')[0])
-const quickPayMethod = ref('')
-const quickPayReference = ref('')
-const quickPayNotes = ref('')
-const quickPayCourierCharges = ref<number>(0) // ✅ NEW
-const quickPayDateInput = ref<HTMLInputElement | null>(null)
-const submittingQuickPay = ref(false)
-let flatpickrInstance: any = null
-
-// ✅ NEW: Live calculation for Net Remittance
-const quickPayNetRemittance = computed(() => {
-  const gross = quickPayAmount.value || 0
-  const charges = quickPayCourierCharges.value || 0
-  return Math.max(0, gross - charges)
-})
-
-// ✅ NEW: Watch for method changes to auto-fill courier charges
-watch(quickPayMethod, (newVal) => {
-  if (newVal === 'Cash on Delivery' && quickPayShipment.value?.date_delivered) {
-    quickPayCourierCharges.value = quickPayShipment.value.delivery_charges || 0
-
-    const total = Number(quickPayShipment.value?.total) || 0
-    const received = Number(quickPayShipment.value?.received_amount) || 0
-    quickPayAmount.value = Math.max(0, total - received)
-  }
-})
-
-const openQuickPay = (item: any) => {
-  quickPayShipment.value = item
-
-  const total = Number(item.total) || 0
-  const received = Number(item.received_amount) || 0
-  const grossRemaining = Math.max(0, total - received)
-
-  quickPayAmount.value = grossRemaining
-  quickPayCourierCharges.value = item.delivery_charges || 0 // ✅ Initialize
-
-  if (item.receivable_cod > 0 || (item.local_courier_id && item.date_delivered)) {
-    quickPayMethod.value = 'Cash on Delivery'
-  } else {
-    quickPayMethod.value = 'Bank Transfer'
-  }
-
-  quickPayDate.value = new Date().toISOString().split('T')[0]
-  quickPayReference.value = ''
-  quickPayNotes.value = ''
-
-  quickPayModalOpen.value = true
-
-  nextTick(() => {
-    if (quickPayDateInput.value) {
-      if (flatpickrInstance) flatpickrInstance.destroy()
-      flatpickrInstance = flatpickr(quickPayDateInput.value, {
-        dateFormat: 'Y-m-d',
-        allowInput: true,
-        defaultDate: quickPayDate.value,
-        onChange: (_dates, dateStr) => {
-          quickPayDate.value = dateStr
-        }
-      })
-    }
-  })
-}
-
-const submitQuickPay = async () => {
-  if (submittingQuickPay.value) return
-  if (!quickPayAmount.value || quickPayAmount.value <= 0 || !quickPayDate.value || !quickPayMethod.value) return
-
-  submittingQuickPay.value = true
-
-  try {
-    await paymentStore.createPayment(quickPayShipment.value.id, {
-      amount: quickPayAmount.value,
-      payment_date: quickPayDate.value,
-      payment_method: quickPayMethod.value,
-      reference_number: quickPayReference.value,
-      notes: quickPayNotes.value || 'Quick payment from list',
-      // ✅ Send the courier charges if it's a COD payment
-      actual_courier_charges: quickPayMethod.value === 'Cash on Delivery' ? quickPayCourierCharges.value : undefined
-    })
-    toastStore.success('Payment recorded successfully')
-    quickPayModalOpen.value = false
-    await shipmentStore.fetchItems(shipmentStore.pagination?.current_page || 1, { trashed: showTrashed.value })
-  } catch (error: any) {
-    alert(error.response?.data?.message || 'Failed to record payment')
-  } finally {
-    submittingQuickPay.value = false
-  }
-}
+// ✅ Columns — adjust to match your original table headers if needed
+const columns: ColumnDefinition[] = [
+  { key: 'shipment_code', label: 'Shipment Code' },
+  { key: 'user', label: 'User' },
+  { key: 'total', label: 'Total' },
+  { key: 'status', label: 'Status' },
+  { key: 'cod', label: 'COD Amount' },
+]
 
 const toggleTrashed = () => {
   showTrashed.value = !showTrashed.value
@@ -427,195 +214,126 @@ const handleDelete = async (id: number) => {
 
   try {
     await shipmentStore.delete(id, password)
-    toastStore.success('Shipment and related records deleted successfully.')
+    toastStore.success('Shipment deleted successfully')
     await shipmentStore.fetchItems(shipmentStore.pagination?.current_page || 1, { trashed: showTrashed.value })
   } catch (error: any) {
-    alert(error.response?.data?.message || 'Failed to delete shipment. Incorrect password?')
+    alert(error.response?.data?.message || 'Failed to delete shipment')
   }
 }
 
 const handleRestore = async (id: number) => {
-  if (!confirm('Are you sure you want to restore this shipment?\n\nNote: It will NOT be re-added to its previous consolidation.')) {
-    return
-  }
-
-  const password = window.prompt('🔐 Please enter the Admin Password to restore this shipment:')
-  if (password === null) return
-  if (!password.trim()) {
-    alert('Password is required to restore.')
-    return
-  }
-
   try {
-    await shipmentStore.restore(id, password, showTrashed.value)
-    toastStore.success('Shipment and related records restored successfully.')
+    await shipmentStore.restore(id)
+    toastStore.success('Shipment restored successfully')
+    await shipmentStore.fetchItems(shipmentStore.pagination?.current_page || 1, { trashed: showTrashed.value })
   } catch (error: any) {
-    alert(error.response?.data?.message || 'Failed to restore shipment. Incorrect password?')
+    alert(error.response?.data?.message || 'Failed to restore shipment')
   }
 }
 
-const columns: ColumnDefinition[] = [
-  { key: 'user', label: 'User' },
-  { key: 'shipment_code', label: 'Sh-Code' },
-  {
-    key: 'weight',
-    label: 'Weight',
-    format: (v: any) => {
-      if (v === undefined || v === null || v === '') return '0.00'
-      const num = typeof v === 'string' ? parseFloat(v) : v
-      return isNaN(num) ? '0.00' : num.toFixed(2)
-    },
-  },
-  {
-    key: 'shipment_status',
-    label: 'Status',
-    format: (value: any) => value?.name || 'Unknown',
-  },
-  {
-    key: 'total',
-    label: 'Total',
-    format: (v: any) => formatCurrency(v),
-  },
-  {
-    key: 'receivable_cod',
-    label: 'COD ',
-    format: (v: any) => formatCurrency(v),
-  },
-]
+const handleSaved = async () => {
+  // Silent refresh — the list updates behind the modal after any save or payment change
+  await shipmentStore.fetchItems(shipmentStore.pagination?.current_page || 1, { trashed: showTrashed.value })
+}
 
-const isAllSelected = computed(() => {
-  if (!shipmentStore.items || shipmentStore.items.length === 0) return false
-  return shipmentStore.items.every((item: any) => selectedIds.value.includes(item.id))
-})
+const onStatusChange = () => {
+  shipmentStore.fetchItems(1, {
+    status_id: statusFilter.value || undefined,
+    trashed: showTrashed.value,
+  })
+}
+
+const clearFilters = () => {
+  statusFilter.value = ''
+  shipmentStore.fetchItems(1, { trashed: showTrashed.value })
+}
 
 const isSelected = (id: number) => selectedIds.value.includes(id)
 
 const toggleSelect = (id: number) => {
-  const index = selectedIds.value.indexOf(id)
-  if (index > -1) {
-    selectedIds.value.splice(index, 1)
-  } else {
-    selectedIds.value.push(id)
-  }
+  const i = selectedIds.value.indexOf(id)
+  if (i === -1) selectedIds.value.push(id)
+  else selectedIds.value.splice(i, 1)
 }
+
+const isAllSelected = computed(() =>
+  shipmentStore.items.length > 0 && selectedIds.value.length === shipmentStore.items.length
+)
 
 const toggleSelectAll = () => {
-  if (isAllSelected.value) {
-    selectedIds.value = []
-  } else {
-    selectedIds.value = shipmentStore.items.map((item: any) => item.id)
-  }
+  if (isAllSelected.value) selectedIds.value = []
+  else selectedIds.value = shipmentStore.items.map((i: any) => i.id)
 }
 
-const clearSelection = () => {
-  selectedIds.value = []
-  bulkStatusId.value = ''
+const clearSelection = () => { selectedIds.value = [] }
+
+const updateStatus = async (item: any, statusId: number) => {
+  if (!statusId) return
+  if (statusId === item.shipment_status_id) return   // no-op
+
+  const previousId = item.shipment_status_id
+  const previousStatus = item.shipment_status
+
+  // Optimistic update — pill re-colors immediately
+  const statusObj = statusOptions.value.find(s => s.id === statusId)
+  item.shipment_status_id = statusId
+  if (statusObj) item.shipment_status = { ...(item.shipment_status || {}), ...statusObj }
+
+  try {
+    await shipmentStore.update(item.id, { shipment_status_id: statusId } as any, [], [])
+    toastStore.success('Status updated')
+  } catch (error: any) {
+    // Roll back on failure
+    item.shipment_status_id = previousId
+    item.shipment_status = previousStatus
+    alert(error.response?.data?.message || 'Failed to update status')
+  }
 }
 
 const applyBulkStatus = async () => {
-  if (!bulkStatusId.value || selectedIds.value.length === 0 || bulkUpdating.value) return
-
-  const selectedStatus = statusOptions.value.find(s => s.id === Number(bulkStatusId.value))
-
-  if (selectedStatus?.name === 'Delivered') {
-    const confirmMsg = `WARNING: You are marking ${selectedIds.value.length} shipment(s) as DELIVERED.\n\nThis will generate Revenue Recognition and COGS vouchers, and create a COD Receivable.\n\nAre you sure?`
-    if (!confirm(confirmMsg)) return
-  } else {
-    if (!confirm(`Change status to ${selectedStatus?.name} for ${selectedIds.value.length} shipment(s)?`)) return
-  }
-
+  if (!bulkStatusId.value || !selectedIds.value.length) return
   bulkUpdating.value = true
   try {
-    const promises = selectedIds.value.map(id =>
-      shipmentStore.updateStatus(id, Number(bulkStatusId.value))
+    await Promise.all(
+      selectedIds.value.map(id =>
+        shipmentStore.update(id, { shipment_status_id: Number(bulkStatusId.value) } as any, [], [])
+      )
     )
-    await Promise.all(promises)
-    await shipmentStore.fetchItems(shipmentStore.pagination?.current_page || 1, { trashed: showTrashed.value })
+    toastStore.success(`${selectedIds.value.length} shipment(s) updated`)
     clearSelection()
-    alert('Status updated successfully for all selected shipments!')
-  } catch (error) {
-    console.error('Bulk status update failed:', error)
-    alert('Failed to update status for some shipments. Please try again.')
+    bulkStatusId.value = ''
+    await shipmentStore.fetchItems(1, { trashed: showTrashed.value })
+  } catch (error: any) {
+    alert(error.response?.data?.message || 'Failed to update statuses')
   } finally {
     bulkUpdating.value = false
   }
 }
 
-const statusBadgeClass = (status: string) => {
-  const map: Record<string, string> = {
-    Delivered: 'bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400',
-    'Out for Delivery': 'bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400',
-    'Reached Lahore Company Office': 'bg-purple-50 text-purple-700 dark:bg-purple-500/10 dark:text-purple-400',
-    'Custom Office at Lahore Airport': 'bg-yellow-50 text-yellow-700 dark:bg-yellow-500/10 dark:text-yellow-400',
-    'Departed Operations Facility - In Transit': 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-400',
-    'Reached Shipment in USA facility': 'bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-400',
-    'Bought by Company': 'bg-gray-50 text-gray-700 dark:bg-gray-500/10 dark:text-gray-400',
-    'Bought by Customer': 'bg-gray-50 text-gray-700 dark:bg-gray-500/10 dark:text-gray-400',
-    'Damaged - Returned': 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400',
-    'Damaged - Awaiting Return': 'bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400',
-    'Returned to Sender': 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400',
-  }
-  return map[status] || 'bg-gray-50 text-gray-700 dark:bg-gray-500/10 dark:text-gray-400'
+const formatCurrency = (val: any) =>
+  `PKR ${Number(val || 0).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+const statusBadgeClass = (name: string) => {
+  const n = (name || '').toLowerCase()
+  if (n.includes('delivered')) return 'bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400'
+  if (n.includes('cancel')) return 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400'
+  if (n.includes('transit') || n.includes('shipped')) return 'bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400'
+  if (n.includes('pending')) return 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400'
+  return 'bg-gray-100 text-gray-700 dark:bg-gray-700/50 dark:text-gray-300'
 }
 
-const statusDotClass = (status: string) => {
-  const map: Record<string, string> = {
-    Delivered: 'bg-green-500',
-    'Out for Delivery': 'bg-blue-500',
-    'Reached Lahore Company Office': 'bg-purple-500',
-    'Custom Office at Lahore Airport': 'bg-yellow-500',
-    'Departed Operations Facility - In Transit': 'bg-indigo-500',
-    'Reached Shipment in USA facility': 'bg-cyan-500',
-    'Bought by Company': 'bg-gray-500',
-    'Bought by Customer': 'bg-gray-500',
-    'Damaged - Returned': 'bg-red-500',
-    'Damaged - Awaiting Return': 'bg-orange-500',
-    'Returned to Sender': 'bg-red-500',
-  }
-  return map[status] || 'bg-gray-500'
-}
-
-const formatCurrency = (value: any) => {
-  const num = typeof value === 'string' ? parseFloat(value) : value
-  if (isNaN(num)) return 'PKR 0.00'
-  return new Intl.NumberFormat('en-PK', { style: 'currency', currency: 'PKR' }).format(num)
-}
-
-const fetchStatuses = async () => {
-  await statusStore.fetchItems(1, { per_page: 100 })
-  statusOptions.value = statusStore.items
-}
-
-const updateStatus = async (id: number, statusId: number) => {
-  try {
-    await shipmentStore.updateStatus(id, statusId, showTrashed.value)
-    await shipmentStore.fetchItems(shipmentStore.pagination?.current_page || 1, { trashed: showTrashed.value })
-  } catch (error) {
-    console.error('Status update failed:', error)
-    alert('Failed to update status. Please try again.')
-  }
-}
-
-const onStatusChange = () => {
-  shipmentStore.setStatusFilter(String(statusFilter.value))
-  clearSelection()
-}
-
-const clearFilters = () => {
-  statusFilter.value = ''
-  shipmentStore.setStatusFilter('')
-  clearSelection()
-}
-
-const handleSaved = async () => {
-  await shipmentStore.fetchItems(shipmentStore.pagination?.current_page || 1, { trashed: showTrashed.value })
-  clearSelection()
+const statusDotClass = (name: string) => {
+  const n = (name || '').toLowerCase()
+  if (n.includes('delivered')) return 'bg-green-500'
+  if (n.includes('cancel')) return 'bg-red-500'
+  if (n.includes('transit') || n.includes('shipped')) return 'bg-blue-500'
+  if (n.includes('pending')) return 'bg-amber-500'
+  return 'bg-gray-500'
 }
 
 onMounted(async () => {
-  shipmentStore.fetchItems(1, { trashed: showTrashed.value })
-  fetchStatuses()
-  await paymentMethodStore.fetchItems(1, { per_page: 100 })
-  paymentMethods.value = paymentMethodStore.items
+  await statusStore.fetchItems(1, { per_page: 100 })
+  statusOptions.value = statusStore.items
+  await shipmentStore.fetchItems(1, { trashed: showTrashed.value })
 })
 </script>
