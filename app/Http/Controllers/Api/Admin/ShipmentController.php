@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use App\ShipmentPaymentHelper;
 use App\Services\VoucherService;
+use App\Models\Voucher;
 
 class ShipmentController extends Controller
 {
@@ -64,7 +65,12 @@ class ShipmentController extends Controller
             'invoices',
         ]);
 
-        return response()->json($shipment);
+        $data = $shipment->toArray();
+
+        // Exposed to the frontend so it can lock the courier/charges inputs
+        $data['has_delivery_charge_voucher'] = $shipment->hasActiveDeliveryChargeVoucher();
+
+        return response()->json($data);
     }
 
     public function store(Request $request)

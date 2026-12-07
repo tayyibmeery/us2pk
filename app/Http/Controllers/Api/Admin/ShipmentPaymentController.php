@@ -42,12 +42,16 @@ class ShipmentPaymentController extends Controller
         try {
             $voucherService = new VoucherService();
 
-            if ($request->filled('actual_courier_charges') && $validated['payment_method'] === 'Cash on Delivery') {
-                $shipment->update([
-                    'delivery_charges' => $validated['actual_courier_charges']
-                ]);
+            // Only update courier fees when NO active delivery-charge voucher exists yet.
+            // Prevents accidentally resetting delivery_charges to 0 on subsequent COD payments.
+            if (
+                $request->filled('actual_courier_charges')
+                && $validated['payment_method'] === 'Cash on Delivery'
+                && !$shipment->hasActiveDeliveryChargeVoucher()
+            ) {
+                $shipment->update(['delivery_charges' => $validated['actual_courier_charges']]);
                 $shipment->recalculateReceivable();
-                $voucherService->generateDeliveryChargeVoucher($shipment);
+                $voucherService->generateDeliveryChargeVoucher($shipment->fresh(['localCourier', 'local_courier']));
             }
 
             $payment = $shipment->payments()->create([
@@ -60,6 +64,11 @@ class ShipmentPaymentController extends Controller
 
             $this->updateShipmentReceivedAmount($shipment);
             $voucherService->generatePaymentVoucher($shipment, $payment);
+
+            // Refresh delivery-revenue voucher so its COD/advance split reflects the new payment
+            if ($shipment->date_delivered) {
+                $voucherService->generateDeliveryRevenueVoucher($shipment);
+            }
 
             DB::commit();
             return response()->json($payment, 201);
@@ -96,24 +105,23 @@ class ShipmentPaymentController extends Controller
         try {
             $voucherService = new VoucherService();
 
-            // Reverse old vouchers
             $voucherService->reversePaymentVoucher($payment);
 
-            if ($request->filled('actual_courier_charges') && $validated['payment_method'] === 'Cash on Delivery') {
-                $shipment->update([
-                    'delivery_charges' => $validated['actual_courier_charges']
-                ]);
+            if (
+                $request->filled('actual_courier_charges')
+                && $validated['payment_method'] === 'Cash on Delivery'
+                && !$shipment->hasActiveDeliveryChargeVoucher()
+            ) {
+                $shipment->update(['delivery_charges' => $validated['actual_courier_charges']]);
                 $shipment->recalculateReceivable();
-                $voucherService->generateDeliveryChargeVoucher($shipment);
+                $voucherService->generateDeliveryChargeVoucher($shipment->fresh(['localCourier', 'local_courier']));
             }
 
             $payment->update($validated);
             $this->updateShipmentReceivedAmount($shipment);
 
-            // Re-generate new vouchers
             $voucherService->generatePaymentVoucher($shipment, $payment);
 
-            // ✅ Recalculate revenue AFTER payment is updated
             if ($shipment && $shipment->date_delivered) {
                 $voucherService->generateDeliveryRevenueVoucher($shipment);
             }

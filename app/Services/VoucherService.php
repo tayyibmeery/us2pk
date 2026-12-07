@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Voucher;
 use App\Models\VoucherDetail;
 use App\Models\Account;
+use App\Models\ShipmentPayment;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -71,7 +72,34 @@ class VoucherService
 
     private function voucherExists(string $refType, $refId): bool
     {
-        return Voucher::where('reference_type', $refType)->where('reference_id', $refId)->where('is_deleted', false)->exists();
+        return Voucher::where('reference_type', $refType)
+            ->where('reference_id', $refId)
+            ->where('is_deleted', false)
+            ->exists();
+    }
+
+    /**
+     * Resolve the correct "COD Receivable" account for the shipment's courier.
+     * Falls back to a generic "COD Receivable" if no per-courier account exists.
+     */
+    private function getCourierReceivableAccountId($shipment): ?int
+    {
+        $courierName = $shipment->localCourier?->name
+            ?? $shipment->local_courier?->name
+            ?? null;
+
+        if ($courierName) {
+            // 1) Per-courier account, e.g. "COD Receivable - TCS"
+            $specific = $this->getAccountId("COD Receivable - {$courierName}");
+            if ($specific) return $specific;
+        }
+
+        // 2) Generic account
+        $generic = $this->getAccountId('COD Receivable');
+        if ($generic) return $generic;
+
+        // 3) Legacy fallback
+        return $this->getAccountId('COD Receivable - BlueEx');
     }
 
     private function getAccountForPaymentMethod(?int $paymentMethodId, ?string $paymentMethodName): ?int
@@ -89,7 +117,7 @@ class VoucherService
             'Cash' => 'Cash Account',
             'JazzCash' => 'JazzCash Account',
             'EasyPaisa' => 'EasyPaisa Account',
-            'Cash on Delivery' => 'COD Receivable - BlueEx',
+            'Cash on Delivery' => 'COD Receivable',
         ];
 
         $name = $map[$paymentMethodName ?? ''] ?? 'Bank Account';
@@ -147,7 +175,7 @@ class VoucherService
         $itemSales = $this->getAccountId('Item Sales');
         $shippingRev = $this->getAccountId('Revenue - Shipping');
         $customerAdvance = $this->getAccountId('Customer Advances');
-        $codReceivable = $this->getAccountId('COD Receivable - BlueEx');
+        $codReceivable = $this->getCourierReceivableAccountId($shipment);
 
         if (!$itemSales || !$shippingRev) return null;
 
@@ -212,17 +240,25 @@ class VoucherService
         ]);
     }
 
+    /**
+     * Local courier charge voucher.
+     * - Uses the shipment's actual courier name in the description.
+     * - Uses the courier-specific COD Receivable account.
+     * - Reverses stale active vouchers on amount change (both original + reversal get is_deleted=true).
+     */
     public function generateDeliveryChargeVoucher($shipment): ?Voucher
     {
         if ((float) $shipment->delivery_charges <= 0) return null;
 
         $expense = $this->getAccountId('Local Delivery Expense');
-        $codReceivable = $this->getAccountId('COD Receivable - BlueEx');
+        $codReceivable = $this->getCourierReceivableAccountId($shipment);
         if (!$expense || !$codReceivable) return null;
 
         $amount = (float) $shipment->delivery_charges;
+        $courierName = $shipment->localCourier?->name
+            ?? $shipment->local_courier?->name
+            ?? 'Courier';
 
-        // ✅ Get ALL active courier vouchers for this shipment
         $activeVouchers = Voucher::where('reference_type', 'shipment_delivery_charge')
             ->where('reference_id', $shipment->id)
             ->where('is_deleted', false)
@@ -231,29 +267,45 @@ class VoucherService
         foreach ($activeVouchers as $v) {
             $currentDebit = $v->details()->where('account_id', $expense)->sum('debit');
 
-            // If an active voucher already exists with the exact amount, do nothing
             if (round($currentDebit, 2) === round($amount, 2)) {
                 return $v;
             }
 
-            // Otherwise, reverse it
             $entries = [
-                ['account_id' => $expense, 'debit' => 0, 'credit' => $currentDebit],
+                ['account_id' => $expense,       'debit' => 0,            'credit' => $currentDebit],
                 ['account_id' => $codReceivable, 'debit' => $currentDebit, 'credit' => 0],
             ];
-            $this->generateVoucher('system', 'reversal_shipment_delivery_charge', $shipment->id, now()->toDateString(), "REVERSAL of {$v->voucher_no}", $entries);
 
-            // Mark it as deleted so it's no longer considered active
+            $reversal = $this->generateVoucher(
+                'system',
+                'reversal_shipment_delivery_charge',
+                $shipment->id,
+                now()->toDateString(),
+                "REVERSAL of {$v->voucher_no}",
+                $entries
+            );
+
             $v->is_deleted = true;
             $v->save();
+
+            // ✅ Reversal also hidden — no double-count in ledger
+            if ($reversal) {
+                $reversal->is_deleted = true;
+                $reversal->save();
+            }
         }
 
-        // Create the new active voucher
-        $date = now()->toDateString();
-        return $this->generateVoucher('system', 'shipment_delivery_charge', $shipment->id, $date, "Local Delivery Charge for {$shipment->shipment_code}", [
-            ['account_id' => $expense, 'debit' => $amount, 'credit' => 0],
-            ['account_id' => $codReceivable, 'debit' => 0, 'credit' => $amount],
-        ]);
+        return $this->generateVoucher(
+            'system',
+            'shipment_delivery_charge',
+            $shipment->id,
+            now()->toDateString(),
+            "Local Delivery Charge ({$courierName}) for {$shipment->shipment_code}",
+            [
+                ['account_id' => $expense,       'debit' => $amount, 'credit' => 0],
+                ['account_id' => $codReceivable, 'debit' => 0,        'credit' => $amount],
+            ]
+        );
     }
 
     public function generatePaymentVoucher($shipment, $payment): ?Voucher
@@ -267,7 +319,7 @@ class VoucherService
         $debitAccount = $this->getAccountForPaymentMethod(null, $payment->payment_method);
 
         if ($shipment->date_delivered) {
-            $creditAccount = $this->getAccountId('COD Receivable - BlueEx');
+            $creditAccount = $this->getCourierReceivableAccountId($shipment);
             $desc = "Post-delivery payment of {$payment->amount} for {$shipment->shipment_code}";
         } else {
             $creditAccount = $this->getAccountId('Customer Advances');
@@ -282,33 +334,42 @@ class VoucherService
         ]);
     }
 
+    /**
+     * COD remittance voucher.
+     * - Debit: the account the shipment is set to be paid into (Cash / Bank / etc.),
+     *   not always "Bank Account".
+     * - Credit: the courier-specific COD Receivable account.
+     */
     public function generateCODRemittanceVoucher($shipment, $payment): ?Voucher
     {
         if ($this->voucherExists('shipment_cod_remittance', $payment->id)) return null;
 
-        $bank = $this->getAccountId('Bank Account');
-        $codReceivable = $this->getAccountId('COD Receivable - BlueEx');
+        $receiveInto = $this->getAccountForPaymentMethod(
+            $shipment->payment_method_id,
+            $shipment->paymentMethod?->name
+        ) ?? $this->getAccountId('Bank Account');
 
-        if (!$bank || !$codReceivable) return null;
+        $codReceivable = $this->getCourierReceivableAccountId($shipment);
 
-        // ✅ Calculate the net amount deposited in the bank.
-        // For partial payments, the courier fee is only deducted on the FIRST remittance.
+        if (!$receiveInto || !$codReceivable) return null;
+
+        // First COD remittance deducts the courier fee; subsequent ones don't.
         $grossAmount = $payment->amount;
 
-        // Check if a courier fee has already been deducted for this shipment
         $courierFeeAlreadyApplied = Voucher::where('reference_type', 'shipment_cod_remittance')
             ->whereIn('reference_id', function ($q) use ($shipment) {
                 $q->select('id')->from('shipment_payments')->where('shipment_id', $shipment->id);
             })
             ->where('reference_id', '!=', $payment->id)
+            ->where('is_deleted', false)
             ->exists();
 
         $courierFee = $courierFeeAlreadyApplied ? 0 : (float) $shipment->delivery_charges;
         $remittedAmount = max(0, $grossAmount - $courierFee);
 
         $entries = [
-            ['account_id' => $bank, 'debit' => $remittedAmount, 'credit' => 0, 'description' => "Net remittance for {$shipment->shipment_code}"],
-            ['account_id' => $codReceivable, 'debit' => 0, 'credit' => $remittedAmount, 'description' => "COD settled for {$shipment->shipment_code}"]
+            ['account_id' => $receiveInto, 'debit' => $remittedAmount, 'credit' => 0, 'description' => "Net remittance for {$shipment->shipment_code}"],
+            ['account_id' => $codReceivable, 'debit' => 0, 'credit' => $remittedAmount, 'description' => "COD settled for {$shipment->shipment_code}"],
         ];
 
         return $this->generateVoucher(
@@ -321,48 +382,84 @@ class VoucherService
         );
     }
 
+    /**
+     * Reverse all active vouchers tied to a payment.
+     * Both the original AND the reversal are soft-hidden (`is_deleted = true`)
+     * so they cancel out and never double-appear in reports.
+     */
     public function reversePaymentVoucher($payment): void
     {
         $vouchers = Voucher::whereIn('reference_type', ['shipment_payment', 'shipment_cod_remittance'])
-            ->where('reference_id', $payment->id)->get();
+            ->where('reference_id', $payment->id)
+            ->where('is_deleted', false)
+            ->get();
 
-        // ONLY reverse the delivery charge if the payment being deleted is a COD payment
+        // Couriers' delivery-charge voucher only reverses when the last COD is removed
         if (($payment->payment_method ?? '') === 'Cash on Delivery') {
-            $courierVouchers = Voucher::where('reference_type', 'shipment_delivery_charge')
-                ->where('reference_id', $payment->shipment_id)
-                ->where('is_deleted', false)
-                ->get();
+            $otherCodExists = ShipmentPayment::where('shipment_id', $payment->shipment_id)
+                ->where('id', '!=', $payment->id)
+                ->where('payment_method', 'Cash on Delivery')
+                ->exists();
 
-            foreach ($courierVouchers as $courierVoucher) {
-                // Prevent double reversal
-                $alreadyReversed = Voucher::where('reference_type', 'reversal_shipment_delivery_charge')
+            if (!$otherCodExists) {
+                $courierVouchers = Voucher::where('reference_type', 'shipment_delivery_charge')
                     ->where('reference_id', $payment->shipment_id)
-                    ->where('description', 'LIKE', "%REVERSAL of {$courierVoucher->voucher_no}%")
-                    ->exists();
+                    ->where('is_deleted', false)
+                    ->get();
 
-                if (!$alreadyReversed) {
-                    $vouchers->push($courierVoucher);
+                foreach ($courierVouchers as $courierVoucher) {
+                    $alreadyReversed = Voucher::where('reference_type', 'reversal_shipment_delivery_charge')
+                        ->where('reference_id', $payment->shipment_id)
+                        ->where('description', 'LIKE', "%REVERSAL of {$courierVoucher->voucher_no}%")
+                        ->exists();
+
+                    if (!$alreadyReversed) {
+                        $vouchers->push($courierVoucher);
+                    }
                 }
             }
         }
 
         foreach ($vouchers as $v) {
-            $entries = [];
-            foreach ($v->details as $d) {
-                if ($d->debit > 0) $entries[] = ['account_id' => $d->account_id, 'debit' => 0, 'credit' => $d->debit];
-                if ($d->credit > 0) $entries[] = ['account_id' => $d->account_id, 'debit' => $d->credit, 'credit' => 0];
-            }
-            if (!empty($entries)) {
-                $this->generateVoucher('system', 'reversal_' . $v->reference_type, $v->reference_id, now()->toDateString(), "REVERSAL of {$v->voucher_no}", $entries);
-                // Mark original as deleted
+            // Skip if a reversal voucher for this one already exists
+            $alreadyReversed = Voucher::where('reference_type', 'reversal_' . $v->reference_type)
+                ->where('reference_id', $v->reference_id)
+                ->where('description', 'LIKE', "%REVERSAL of {$v->voucher_no}%")
+                ->exists();
+
+            if ($alreadyReversed) {
                 $v->is_deleted = true;
                 $v->save();
+                continue;
+            }
+
+            $entries = [];
+            foreach ($v->details as $d) {
+                if ($d->debit > 0)  $entries[] = ['account_id' => $d->account_id, 'debit' => 0, 'credit' => $d->debit];
+                if ($d->credit > 0) $entries[] = ['account_id' => $d->account_id, 'debit' => $d->credit, 'credit' => 0];
+            }
+
+            if (!empty($entries)) {
+                $reversal = $this->generateVoucher(
+                    'system',
+                    'reversal_' . $v->reference_type,
+                    $v->reference_id,
+                    now()->toDateString(),
+                    "REVERSAL of {$v->voucher_no}",
+                    $entries
+                );
+
+                $v->is_deleted = true;
+                $v->save();
+
+                // ✅ Reversal is also hidden so both cancel out in reports
+                if ($reversal) {
+                    $reversal->is_deleted = true;
+                    $reversal->save();
+                }
             }
         }
-
-        // Revenue voucher update is handled by the controller AFTER payment deletion
     }
-
     public function generateConsolidationCostVoucher($consolidation, $existingVoucher = null): ?Voucher
     {
         $entries = [];
@@ -606,5 +703,114 @@ class VoucherService
             $q->whereIn('reference_type', ['shipment_payment', 'shipment_cod_remittance'])
                 ->whereIn('reference_id', $paymentIds);
         })->restore();
+    }
+
+    /**
+     * Update or create the purchase voucher to match the shipment's current item_value.
+     * Preserves the original voucher date.
+     */
+    public function refreshShipmentPurchaseVoucher($shipment): ?Voucher
+    {
+        $existing = Voucher::where('reference_type', 'shipment_purchase')
+            ->where('reference_id', $shipment->id)
+            ->where('is_deleted', false)
+            ->first();
+
+        // Not applicable anymore → soft-delete
+        if ($shipment->bought_by !== 'By Company' || (float) $shipment->item_value_pkr <= 0) {
+            if ($existing) {
+                $existing->details()->delete();
+                $existing->is_deleted = true;
+                $existing->save();
+            }
+            return null;
+        }
+
+        $inventory = $this->getAccountId('Inventory');
+        $bank      = $this->getAccountId('Bank Account');
+        if (!$inventory || !$bank) return null;
+
+        $amount = (float) $shipment->item_value_pkr;
+
+        if ($existing) {
+            $currentDebit = $existing->details()->where('account_id', $inventory)->sum('debit');
+            if (round($currentDebit, 2) === round($amount, 2)) {
+                return $existing;
+            }
+
+            $existing->details()->delete();
+            VoucherDetail::create([
+                'voucher_id' => $existing->id,
+                'account_id' => $inventory,
+                'debit'      => $amount,
+                'credit'     => 0,
+            ]);
+            VoucherDetail::create([
+                'voucher_id' => $existing->id,
+                'account_id' => $bank,
+                'debit'      => 0,
+                'credit'     => $amount,
+            ]);
+            $existing->save();
+            return $existing;
+        }
+
+        return $this->generateVoucher(
+            'system',
+            'shipment_purchase',
+            $shipment->id,
+            $shipment->created_at->toDateString(),
+            "Company Purchased Items - Purchase for {$shipment->shipment_code}",
+            [
+                ['account_id' => $inventory, 'debit' => $amount, 'credit' => 0],
+                ['account_id' => $bank,      'debit' => 0,       'credit' => $amount],
+            ]
+        );
+    }
+
+    /**
+     * Update or create the COGS voucher to match the shipment's current item_value.
+     */
+    public function refreshDeliveryCOGSVoucher($shipment): ?Voucher
+    {
+        if (!$shipment->date_delivered || $shipment->bought_by !== 'By Company' || (float) $shipment->item_value_pkr <= 0) {
+            return null;
+        }
+
+        $cogs      = $this->getAccountId('Cost of Sales - Items');
+        $inventory = $this->getAccountId('Inventory');
+        if (!$cogs || !$inventory) return null;
+
+        $amount = (float) $shipment->item_value_pkr;
+
+        $existing = Voucher::where('reference_type', 'shipment_delivery_cost')
+            ->where('reference_id', $shipment->id)
+            ->where('is_deleted', false)
+            ->first();
+
+        if ($existing) {
+            $currentDebit = $existing->details()->where('account_id', $cogs)->sum('debit');
+            if (round($currentDebit, 2) === round($amount, 2)) {
+                return $existing;
+            }
+
+            $existing->details()->delete();
+            VoucherDetail::create([
+                'voucher_id' => $existing->id,
+                'account_id' => $cogs,
+                'debit'      => $amount,
+                'credit'     => 0,
+            ]);
+            VoucherDetail::create([
+                'voucher_id' => $existing->id,
+                'account_id' => $inventory,
+                'debit'      => 0,
+                'credit'     => $amount,
+            ]);
+            $existing->save();
+            return $existing;
+        }
+
+        return $this->generateDeliveryCOGSVoucher($shipment);
     }
 }

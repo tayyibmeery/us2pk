@@ -81,7 +81,6 @@ class Shipment extends Model
         return $this->belongsTo(PaymentMethod::class, 'payment_method_id');
     }
 
-    // ✅ Alias for frontend (snake_case)
     public function payment_method()
     {
         return $this->belongsTo(PaymentMethod::class, 'payment_method_id');
@@ -92,7 +91,6 @@ class Shipment extends Model
         return $this->belongsTo(ShipmentStatus::class, 'shipment_status_id');
     }
 
-    // ✅ Alias for eager loading (fixes your 500 error)
     public function shipment_status()
     {
         return $this->belongsTo(ShipmentStatus::class, 'shipment_status_id');
@@ -103,7 +101,6 @@ class Shipment extends Model
         return $this->belongsTo(LocalCourier::class, 'local_courier_id');
     }
 
-    // ✅ Alias for frontend (snake_case)
     public function local_courier()
     {
         return $this->belongsTo(LocalCourier::class, 'local_courier_id');
@@ -137,6 +134,17 @@ class Shipment extends Model
         return $statusName && strcasecmp($statusName, 'Damaged - Returned') === 0;
     }
 
+    /**
+     * True once a delivery-charge voucher exists (locks courier/charges on the UI).
+     */
+    public function hasActiveDeliveryChargeVoucher(): bool
+    {
+        return Voucher::where('reference_type', 'shipment_delivery_charge')
+            ->where('reference_id', $this->id)
+            ->where('is_deleted', false)
+            ->exists();
+    }
+
     protected static function booted()
     {
         static::creating(function ($shipment) {
@@ -165,6 +173,27 @@ class Shipment extends Model
 
         static::updated(function ($shipment) {
             $shipment->syncDebtor();
+            $svc = new VoucherService();
+
+            // 1. Delivery-charge voucher update (only if one is active)
+            if ($shipment->wasChanged(['delivery_charges', 'local_courier_id'])) {
+                if ($shipment->hasActiveDeliveryChargeVoucher()) {
+                    $svc->generateDeliveryChargeVoucher($shipment->fresh(['localCourier', 'local_courier']));
+                }
+            }
+
+            // 2. Revenue / COGS / Purchase vouchers when the money split changes
+            if ($shipment->wasChanged(['item_value_pkr', 'company_charges', 'bought_by'])) {
+                if ($shipment->date_delivered) {
+                    $svc->generateDeliveryRevenueVoucher($shipment->fresh(['localCourier', 'local_courier']));
+                    if ($shipment->bought_by === 'By Company') {
+                        $svc->refreshDeliveryCOGSVoucher($shipment->fresh());
+                    }
+                }
+                if ($shipment->bought_by === 'By Company') {
+                    $svc->refreshShipmentPurchaseVoucher($shipment->fresh());
+                }
+            }
         });
     }
 
@@ -178,12 +207,14 @@ class Shipment extends Model
             return;
         }
 
-        $total = ($this->item_value_pkr ?? 0) + ($this->company_charges ?? 0);
-        $advance = $this->payments()->where('payment_method', '!=', 'Cash on Delivery')->sum('amount') ?? 0;
-        $codRemitted = $this->payments()->where('payment_method', 'Cash on Delivery')->sum('amount') ?? 0;
-        $courierFee = $this->delivery_charges ?? 0;
+        $total     = ($this->item_value_pkr ?? 0) + ($this->company_charges ?? 0);
+        $advance   = $this->payments()->where('payment_method', '!=', 'Cash on Delivery')->sum('amount') ?? 0;
+        $codPaid   = $this->payments()->where('payment_method', 'Cash on Delivery')->sum('amount') ?? 0;
+
+        // Customer debt = total − advance − COD collected.
+        // Courier fee is a COMPANY EXPENSE and does NOT reduce the customer's debt.
         $grossCod = max(0, $total - $advance);
-        $this->receivable_cod = max(0, $grossCod - $courierFee - $codRemitted);
+        $this->receivable_cod = max(0, $grossCod - $codPaid);
         $this->amount_due = $this->bought_by === 'By Customer' ? $this->receivable_cod : 0;
         $this->saveQuietly();
         $this->syncDebtor();
@@ -196,28 +227,28 @@ class Shipment extends Model
             return;
         }
 
-        $totalPayable = ($this->item_value_pkr ?? 0) + ($this->company_charges ?? 0);
-        $advance = $this->payments()->where('payment_method', '!=', 'Cash on Delivery')->sum('amount') ?? 0;
+        $totalPayable   = ($this->item_value_pkr ?? 0) + ($this->company_charges ?? 0);
+        $advance        = $this->payments()->where('payment_method', '!=', 'Cash on Delivery')->sum('amount') ?? 0;
+        $codPaid        = $this->payments()->where('payment_method', 'Cash on Delivery')->sum('amount') ?? 0;
         $courierCharges = $this->delivery_charges ?? 0;
-        $receivableCod = $this->receivable_cod ?? 0;
-        $grossCod = max(0, $totalPayable - $advance);
-        $netReceivable = max(0, $grossCod - $courierCharges);
+        $grossCod       = max(0, $totalPayable - $advance);
+        $netReceivable  = max(0, $grossCod - $codPaid);   // customer debt only
 
         if ($this->bought_by === 'By Customer' && $netReceivable > 0) {
             $invoiceNo = 'INV-' . $this->shipment_code;
             $debtor = Debtor::where('shipment_id', $this->id)->first();
             $data = [
-                'invoice_no' => $invoiceNo,
-                'user_id' => $this->user_id,
-                'total_payable' => $totalPayable,
-                'cod' => $grossCod,
-                'receivable_cod' => $netReceivable,
-                'amount_due' => $netReceivable,
-                'amount_received' => $advance,
-                'courier_deduction' => $courierCharges,
-                'net_receivable' => $netReceivable,
-                'balance' => $netReceivable,
-                'last_payment_date' => now(),
+                'invoice_no'         => $invoiceNo,
+                'user_id'            => $this->user_id,
+                'total_payable'      => $totalPayable,
+                'cod'                => $grossCod,
+                'receivable_cod'     => $this->receivable_cod ?? 0,
+                'amount_due'         => $netReceivable,
+                'amount_received'    => $advance,
+                'courier_deduction'  => $courierCharges,   // info only
+                'net_receivable'     => $netReceivable,
+                'balance'            => $netReceivable,
+                'last_payment_date'  => now(),
             ];
             if ($debtor) {
                 $debtor->update($data);
