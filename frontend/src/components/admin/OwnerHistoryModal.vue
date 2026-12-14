@@ -1,9 +1,10 @@
 <template>
   <FormModal :isOpen="isOpen" :title="`${owner?.name || 'Owner'}'s Ledger`"
-    subtitle="Record of capital, profit and drawings." saveLabel="Add Transaction" cancelLabel="Close"
+    subtitle="Capital, profit allocations and drawings." saveLabel="Add Transaction" cancelLabel="Close"
     :loading="savingTx" @close="close" @save="submitTransaction">
+
     <template #fields>
-      <!-- Summary Cards -->
+      <!-- Summary cards -->
       <div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div v-for="card in summaryCards" :key="card.label"
           class="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/50">
@@ -19,10 +20,9 @@
         <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
           <div>
             <label :class="labelClass">Type <span class="text-red-500">*</span></label>
-            <select v-model="newTx.type" :class="selectClass">
+            <select v-model="newTx.type" :class="selectClass" @change="onTypeChange">
               <option value="capital_in">Capital Given (In)</option>
               <option value="drawing">Amount Taken (Out)</option>
-              <option value="profit_distribution">Profit Distributed</option>
             </select>
           </div>
 
@@ -30,6 +30,25 @@
             <label :class="labelClass">Amount (PKR) <span class="text-red-500">*</span></label>
             <input v-model.number="newTx.amount" type="number" step="0.01" min="0" placeholder="0.00"
               :class="inputClass" />
+          </div>
+
+          <div>
+            <label :class="labelClass">
+              {{ newTx.type === 'capital_in' ? 'Received into account' : 'Paid from account' }}
+              <span class="text-red-500">*</span>
+            </label>
+            <select v-model.number="newTx.account_id" :class="selectClass">
+              <option :value="null">{{ assetAccounts.length ? '— Select a real account —' : 'No asset accounts found' }}
+              </option>
+              <option v-for="acc in assetAccounts" :key="acc.id" :value="acc.id">
+                {{ acc.name }}<template v-if="acc.code"> ({{ acc.code }})</template>
+              </option>
+            </select>
+            <p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              {{ newTx.type === 'capital_in'
+                ? 'Where the owner transferred the money in (bank, cash).'
+                : 'Where the money was paid out from.' }}
+            </p>
           </div>
 
           <div>
@@ -48,11 +67,16 @@
             </div>
           </div>
 
-          <div>
+          <div class="sm:col-span-2">
             <label :class="labelClass">Notes / Reference</label>
             <input v-model="newTx.notes" type="text" placeholder="Optional note" :class="inputClass" />
           </div>
         </div>
+
+        <p class="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+          💡 Profit distributions are recorded automatically from <strong>Owners → Distribute Profit</strong>
+          (no cash moves — just Retained Earnings → Owner's Equity).
+        </p>
       </div>
 
       <!-- History -->
@@ -63,6 +87,7 @@
             <tr>
               <th :class="[thClass, 'text-left']">Date</th>
               <th :class="[thClass, 'text-left']">Type</th>
+              <th :class="[thClass, 'text-left']">Account</th>
               <th :class="[thClass, 'text-left']">Notes</th>
               <th :class="[thClass, 'text-right']">Amount (PKR)</th>
             </tr>
@@ -78,6 +103,9 @@
                   {{ typeMeta(tx.type).label }}
                 </span>
               </td>
+              <td class="px-4 py-3 text-gray-600 dark:text-gray-400">
+                {{ tx.account?.name || (tx.type === 'profit_distribution' ? '— (equity)' : '—') }}
+              </td>
               <td class="max-w-xs truncate px-4 py-3 text-gray-600 dark:text-gray-400" :title="tx.notes || ''">
                 {{ tx.notes || '—' }}
               </td>
@@ -87,10 +115,10 @@
               </td>
             </tr>
             <tr v-if="loadingTx">
-              <td colspan="4" class="py-6 text-center text-gray-400 dark:text-gray-500">Loading transactions…</td>
+              <td colspan="5" class="py-6 text-center text-gray-400 dark:text-gray-500">Loading transactions…</td>
             </tr>
             <tr v-else-if="!transactions.length">
-              <td colspan="4" class="py-6 text-center text-gray-400 dark:text-gray-500">No transactions recorded yet.
+              <td colspan="5" class="py-6 text-center text-gray-400 dark:text-gray-500">No transactions recorded yet.
               </td>
             </tr>
           </tbody>
@@ -106,6 +134,7 @@ import flatpickr from 'flatpickr'
 import 'flatpickr/dist/flatpickr.css'
 import FormModal from '@/components/common/FormModal.vue'
 import { useOwnerStore, type Owner, type OwnerTransaction } from '@/stores/ownerStore'
+import { useAccountStore } from '@/stores/accountStore'
 import { pkr } from '@/utils/chartFormat'
 import { useToast } from '@/composables/useToast'
 
@@ -113,9 +142,9 @@ const props = defineProps<{ isOpen: boolean; owner: Owner | null }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const store = useOwnerStore()
+const accountStore = useAccountStore()
 const toast = useToast()
 
-// Same field styling as ShipmentFormModal
 const labelClass = 'mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-400'
 const inputClass =
   'dark:bg-dark-900 h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 shadow-theme-xs placeholder:text-gray-400 focus:border-brand-300 focus:outline-hidden focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30'
@@ -128,14 +157,19 @@ const today = () => new Date().toISOString().split('T')[0]
 const transactions = ref<OwnerTransaction[]>([])
 const loadingTx = ref(false)
 const savingTx = ref(false)
+const assetAccounts = ref<any[]>([])
 
-const newTx = ref({ type: 'capital_in', amount: 0 as number | null, date: today(), notes: '' })
+const newTx = ref({
+  type: 'capital_in' as 'capital_in' | 'drawing',
+  amount: 0 as number | null,
+  account_id: null as number | null,
+  date: today(),
+  notes: '',
+})
 
-// ---- Summary
+// Summary
 const totals = computed(() => {
-  let capitalIn = 0
-  let drawings = 0
-  let profitPaid = 0
+  let capitalIn = 0, drawings = 0, profitPaid = 0
   for (const tx of transactions.value) {
     const amount = Number(tx.amount) || 0
     if (tx.type === 'capital_in') capitalIn += amount
@@ -157,44 +191,42 @@ const summaryCards = computed(() => [
 ])
 
 const typeMeta = (type: string) => {
-  if (type === 'capital_in') {
-    return { label: 'Capital In', badge: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400', dot: 'bg-emerald-500' }
-  }
-  if (type === 'drawing') {
-    return { label: 'Withdrawal', badge: 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400', dot: 'bg-red-500' }
-  }
+  if (type === 'capital_in') return { label: 'Capital In', badge: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400', dot: 'bg-emerald-500' }
+  if (type === 'drawing') return { label: 'Withdrawal', badge: 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400', dot: 'bg-red-500' }
   return { label: 'Profit Paid', badge: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400', dot: 'bg-amber-500' }
 }
 
 const formatDate = (d: string) => (d ? new Date(d).toLocaleDateString('en-GB') : '—')
 
-// ---- Date picker (same approach as ShipmentFormModal)
+// Date picker
 const txDateInput = ref<HTMLInputElement | null>(null)
 let flatpickrInstance: any = null
 
 const initDatePicker = (el: HTMLInputElement) => {
   flatpickrInstance = flatpickr(el, {
-    dateFormat: 'Y-m-d',
-    allowInput: true,
-    appendTo: document.body,
-    defaultDate: newTx.value.date,
-    onChange: (_dates: any, dateStr: string) => {
-      newTx.value.date = dateStr
-    },
+    dateFormat: 'Y-m-d', allowInput: true, appendTo: document.body, defaultDate: newTx.value.date,
+    onChange: (_dates: any, dateStr: string) => { newTx.value.date = dateStr },
   })
 }
 
 watch(txDateInput, (el) => {
-  if (flatpickrInstance) {
-    flatpickrInstance.destroy()
-    flatpickrInstance = null
-  }
+  if (flatpickrInstance) { flatpickrInstance.destroy(); flatpickrInstance = null }
   if (el) initDatePicker(el)
 })
 
-// ---- Data
+const onTypeChange = () => {
+  // Nothing special needed; account is used for both types
+}
+
+// Data
 const resetForm = () => {
-  newTx.value = { type: 'capital_in', amount: 0, date: today(), notes: '' }
+  newTx.value = {
+    type: 'capital_in',
+    amount: 0,
+    account_id: null,
+    date: today(),
+    notes: '',
+  }
   flatpickrInstance?.setDate(newTx.value.date, false)
 }
 
@@ -203,11 +235,16 @@ const loadTransactions = async () => {
   loadingTx.value = true
   try {
     transactions.value = await store.fetchTransactions(props.owner.id)
-  } catch {
-    toast.error('Failed to load transactions')
-  } finally {
-    loadingTx.value = false
-  }
+  } catch { toast.error('Failed to load transactions') } finally { loadingTx.value = false }
+}
+
+const loadAssetAccounts = async () => {
+  try {
+    await accountStore.fetchItems(1, { per_page: 500 })
+    assetAccounts.value = accountStore.items.filter(
+      (a: any) => String(a.acc_class).toLowerCase() === 'assets' && a.is_active !== false
+    )
+  } catch (e) { console.warn('Failed to load accounts', e) }
 }
 
 watch(
@@ -216,30 +253,35 @@ watch(
     if (open && props.owner) {
       transactions.value = []
       resetForm()
+      await loadAssetAccounts()
       await loadTransactions()
     }
   }
 )
 
-const close = () => {
-  if (savingTx.value) return
-  emit('close')
-}
+const close = () => { if (savingTx.value) return; emit('close') }
 
 const submitTransaction = async () => {
   if (savingTx.value) return
   if (!props.owner || !newTx.value.amount || newTx.value.amount <= 0) {
-    toast.error('Please enter a valid amount')
-    return
+    toast.error('Please enter a valid amount'); return
+  }
+  if (!newTx.value.account_id) {
+    toast.error('Select the account the money went through'); return
   }
   if (!newTx.value.date) {
-    toast.error('Please select a date')
-    return
+    toast.error('Please select a date'); return
   }
 
   savingTx.value = true
   try {
-    await store.addTransaction(props.owner.id, newTx.value)
+    await store.addTransaction(props.owner.id, {
+      type: newTx.value.type,
+      amount: newTx.value.amount,
+      account_id: newTx.value.account_id,
+      date: newTx.value.date,
+      notes: newTx.value.notes,
+    } as any)
     await loadTransactions()
     toast.success('Transaction recorded')
     resetForm()
@@ -251,9 +293,6 @@ const submitTransaction = async () => {
 }
 
 onUnmounted(() => {
-  if (flatpickrInstance) {
-    flatpickrInstance.destroy()
-    flatpickrInstance = null
-  }
+  if (flatpickrInstance) { flatpickrInstance.destroy(); flatpickrInstance = null }
 })
 </script>

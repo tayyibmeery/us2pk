@@ -7,15 +7,28 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class OwnerTransaction extends Model
 {
-    protected $fillable = ['owner_id', 'type', 'amount', 'date', 'reference_no', 'notes'];
+    protected $fillable = [
+        'owner_id',
+        'type',
+        'amount',
+        'account_id',
+        'date',
+        'reference_no',
+        'notes',
+    ];
 
     protected $casts = [
         'amount' => 'float',
-        'date' => 'date',
+        'date'   => 'date',
     ];
 
     public function owner(): BelongsTo
     {
         return $this->belongsTo(Owner::class);
+    }
+
+    public function account(): BelongsTo
+    {
+        return $this->belongsTo(Account::class);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Account;
 
 class Consolidation extends Model
 {
@@ -19,9 +20,11 @@ class Consolidation extends Model
         'import_taxes',
         'net_st_payable',
         'customs_duty',
+        'customs_duty_account_id',      // ⬅️ new
         'sales_tax',
         'income_tax',
         'caa_charges',
+        'other_charges_account_id',      // ⬅️ new
         'output_sales_tax',
         'total_weight_kg',
         'total_us2pk_charges',
@@ -63,6 +66,15 @@ class Consolidation extends Model
     public function internationalCourier()
     {
         return $this->belongsTo(InternationalCourier::class);
+    }
+    public function customsDutyAccount()
+    {
+        return $this->belongsTo(Account::class, 'customs_duty_account_id');
+    }
+
+    public function otherChargesAccount()
+    {
+        return $this->belongsTo(Account::class, 'other_charges_account_id');
     }
 
     public function voucher()

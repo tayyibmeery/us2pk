@@ -33,7 +33,7 @@ class DatabaseSeeder extends Seeder
             ShipmentStatusesSeeder::class,
             AccountsSeeder::class,
 
-            TransactionTypeAccountSeeder::class,
+          
             LandingPageSeeder::class,
             LandingSettingSeeder::class,
 

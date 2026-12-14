@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Models\Account;
+use App\Models\Owner;
 use App\Models\VoucherDetail;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
@@ -70,7 +71,7 @@ class ProfitLossController extends Controller
             $grandTotal += $total;
         }
 
-        // Calculate Profit Metrics
+        // Profit Metrics
         $revenue = $result['Revenue']['total'] ?? 0;
         $costOfSales = $result['Cost of Sales']['total'] ?? 0;
         $operatingExpenses = $result['Operating Expenses']['total'] ?? 0;
@@ -80,17 +81,23 @@ class ProfitLossController extends Controller
         $operatingProfit = $grossProfit - $operatingExpenses;
         $netProfit = $operatingProfit - $otherExpenses;
 
-        // Profitability Ratios
         $grossProfitMargin = $revenue != 0 ? ($grossProfit / $revenue) * 100 : 0;
         $netProfitMargin = $revenue != 0 ? ($netProfit / $revenue) * 100 : 0;
 
-        // Allocations
-        $allocations = [];
-        if ($netProfit != 0) {
-            $allocations[] = ['name' => '5% Allocation', 'amount' => $netProfit * 0.05, 'percentage' => '5%'];
-            $allocations[] = ['name' => '15% Allocation', 'amount' => $netProfit * 0.15, 'percentage' => '15%'];
-            $allocations[] = ['name' => '80% Allocation', 'amount' => $netProfit * 0.80, 'percentage' => '80%'];
-        }
+        // ✅ Profit allocations driven by the OWNERS table (no more 5/15/80)
+        $owners = Owner::where('is_active', true)->orderBy('name')->get();
+        $totalShare = (float) $owners->sum('share_percentage');
+
+        $profitAllocations = $owners->map(function ($owner) use ($netProfit) {
+            return [
+                'owner_id'   => $owner->id,
+                'name'       => $owner->name,
+                'percentage' => (float) $owner->share_percentage,
+                'amount'     => round($netProfit * ((float) $owner->share_percentage / 100), 2),
+            ];
+        })->values()->all();
+
+        $sharesBalanced = count($owners) > 0 && abs($totalShare - 100) < 0.01;
 
         return [
             'revenue' => $revenue,
@@ -102,7 +109,12 @@ class ProfitLossController extends Controller
             'other_expenses' => $otherExpenses,
             'net_profit' => $netProfit,
             'net_profit_margin' => $netProfitMargin,
-            'allocations' => $allocations,
+            // ✅ NEW keys the template will use:
+            'profit_allocations'  => $profitAllocations,
+            'shares_balanced'     => $sharesBalanced,
+            'total_share_percent' => $totalShare,
+            // Kept for backwards compatibility — same array under the old key
+            'allocations'         => $profitAllocations,
             'details' => $result,
             'period' => [
                 'start' => $start ? $start->format('Y-m-d') : 'Inception',
@@ -167,18 +179,9 @@ class ProfitLossController extends Controller
 
         $accounts = Account::where('is_active', true)->get();
 
-        // Classify accounts by ACC class
-        $assetAccounts = $accounts->filter(function ($account) {
-            return strtolower($account->acc_class) === 'assets';
-        });
-
-        $liabilityAccounts = $accounts->filter(function ($account) {
-            return strtolower($account->acc_class) === 'liabilities';
-        });
-
-        $equityAccounts = $accounts->filter(function ($account) {
-            return strtolower($account->acc_class) === 'equity';
-        });
+        $assetAccounts = $accounts->filter(fn($a) => strtolower($a->acc_class) === 'assets');
+        $liabilityAccounts = $accounts->filter(fn($a) => strtolower($a->acc_class) === 'liabilities');
+        $equityAccounts = $accounts->filter(fn($a) => strtolower($a->acc_class) === 'equity');
 
         $assets = $this->calculateBalances($assetAccounts, $startDate, $endDate);
         $liabilities = $this->calculateBalances($liabilityAccounts, $startDate, $endDate);
@@ -188,14 +191,13 @@ class ProfitLossController extends Controller
         $totalLiabilities = array_sum(array_column($liabilities, 'balance'));
         $totalEquity = array_sum(array_column($equity, 'balance'));
 
-        // Add net profit/loss to equity
         $netProfit = $this->getNetProfit($startDate, $endDate);
         $equity[] = [
             'id' => null,
             'name' => 'Net Profit/Loss',
             'balance' => $netProfit,
             'nature' => 'Credit',
-            'category' => 'Equity'
+            'category' => 'Equity',
         ];
         $totalEquity += $netProfit;
 
@@ -210,18 +212,9 @@ class ProfitLossController extends Controller
                 'day' => $day,
                 'formatted' => $endDate->format('F d, Y'),
             ],
-            'assets' => [
-                'items' => $assets,
-                'total' => $totalAssets
-            ],
-            'liabilities' => [
-                'items' => $liabilities,
-                'total' => $totalLiabilities
-            ],
-            'equity' => [
-                'items' => $equity,
-                'total' => $totalEquity
-            ],
+            'assets' => ['items' => $assets, 'total' => $totalAssets],
+            'liabilities' => ['items' => $liabilities, 'total' => $totalLiabilities],
+            'equity' => ['items' => $equity, 'total' => $totalEquity],
             'total_liabilities_equity' => $liabilitiesAndEquity,
             'difference' => $difference,
             'equation_balanced' => abs($difference) < 0.01,
@@ -230,17 +223,15 @@ class ProfitLossController extends Controller
                 'liabilities' => $totalLiabilities,
                 'equity' => $totalEquity,
                 'total' => $liabilitiesAndEquity,
-            ]
+            ],
         ]);
     }
 
     protected function calculateBalances($accounts, $start, $end)
     {
         $result = [];
-
         foreach ($accounts as $account) {
             $balance = $this->getAccountBalance($account, $start, $end);
-
             if (abs($balance) > 0.01) {
                 $result[] = [
                     'id' => $account->id,
@@ -248,15 +239,11 @@ class ProfitLossController extends Controller
                     'code' => $account->code,
                     'balance' => $balance,
                     'nature' => $account->nature,
-                    'category' => $account->pandlcategory ?? 'General'
+                    'category' => $account->pandlcategory ?? 'General',
                 ];
             }
         }
-
-        usort($result, function ($a, $b) {
-            return strcmp($a['name'], $b['name']);
-        });
-
+        usort($result, fn($a, $b) => strcmp($a['name'], $b['name']));
         return $result;
     }
 
@@ -272,7 +259,7 @@ class ProfitLossController extends Controller
         return $this->balanceSheet(new Request([
             'year' => now()->year,
             'month' => now()->month,
-            'day' => now()->day
+            'day' => now()->day,
         ]));
     }
 
@@ -282,7 +269,7 @@ class ProfitLossController extends Controller
         return $this->balanceSheet(new Request([
             'year' => $year,
             'month' => 12,
-            'day' => 31
+            'day' => 31,
         ]));
     }
 }

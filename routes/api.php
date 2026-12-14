@@ -25,9 +25,6 @@ use App\Http\Controllers\Api\Admin\{
     TrialBalanceController,
     VoucherController,
     WarehouseController,
-    // ============================================================
-    // LANDING MODULE ADMIN CONTROLLERS
-    // ============================================================
     HeroSlideController,
     AboutSectionController,
     ServiceController,
@@ -51,9 +48,8 @@ use App\Http\Controllers\Api\Public\LandingSettingPublicController;
 use App\Http\Controllers\Api\Public\QuoteController;
 use App\Http\Controllers\CityPublicController;
 
-
 // ============================================================
-// PUBLIC ROUTES (No authentication required)
+// PUBLIC ROUTES
 // ============================================================
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/login', [AuthController::class, 'login']);
@@ -63,8 +59,9 @@ Route::get('/email/verify/{id}/{hash}', [AuthController::class, 'verifyEmail'])
     ->middleware(['auth:sanctum', 'signed'])
     ->name('verification.verify');
 
+// ✅ Public quote request endpoint — DISTINCT from admin quote-requests
+Route::post('/public/quotes', [QuoteController::class, 'store']);
 
-Route::post('/quotes', [QuoteController::class, 'store']);
 // ============================================================
 // LANDING PAGE PUBLIC ROUTES - DATA
 // ============================================================
@@ -94,71 +91,60 @@ Route::prefix('landing-settings')->group(function () {
 });
 
 // ============================================================
-// QUOTE REQUEST PUBLIC ROUTE
-// ============================================================
-Route::post('/quotes', [QuoteRequestController::class, 'store']);
-
-// ============================================================
-// AUTHENTICATED ROUTES (Requires authentication)
+// AUTHENTICATED ROUTES
 // ============================================================
 Route::middleware(['auth:sanctum'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
 });
 
 // ============================================================
-// USER ROUTES (Requires authentication & email verification)
+// USER ROUTES
 // ============================================================
 Route::middleware(['auth:sanctum', 'verified'])->prefix('user')->group(function () {
-    // Profile
     Route::get('/profile', [UserDashboardController::class, 'profile']);
     Route::put('/profile', [UserDashboardController::class, 'updateProfile']);
     Route::put('/avatar', [UserDashboardController::class, 'updateAvatar']);
     Route::post('/change-password', [UserDashboardController::class, 'changePassword']);
-
-    // Dashboard
     Route::get('/dashboard/stats', [UserDashboardController::class, 'dashboardStats']);
-
-    // Shipments
     Route::get('/shipments', [UserDashboardController::class, 'shipments']);
     Route::get('/shipments/{id}', [UserDashboardController::class, 'shipmentDetails']);
     Route::get('/track/{trackingNumber}', [UserDashboardController::class, 'trackShipment']);
-
-    // Other
     Route::get('/prohibited-items', [UserDashboardController::class, 'prohibitedItems']);
 });
 
 // ============================================================
-// ADMIN ROUTES (Requires authentication & admin role)
+// ADMIN ROUTES
 // ============================================================
 Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
 
-    // ============================================================
-    // DASHBOARD
-    // ============================================================
     Route::get('/dashboard', [DashboardController::class, 'index']);
 
     // ============================================================
-    // USERS
+    // USERS  — /users/search MUST come before /users/{user}
     // ============================================================
+    Route::get('/users/search', [ShipmentController::class, 'searchUsers']);   // ✅ registered FIRST
     Route::get('/users', [UserController::class, 'index']);
     Route::get('/users/{user}', [UserController::class, 'show']);
     Route::post('/users', [UserController::class, 'store']);
     Route::put('/users/{user}', [UserController::class, 'update']);
     Route::post('/users/{user}/status', [UserController::class, 'updateStatus']);
-    Route::get('/users/search', [ShipmentController::class, 'searchUsers']);
 
     // ============================================================
     // SHIPMENTS
     // ============================================================
     Route::get('/shipments/generate-shipment-code', [ShipmentController::class, 'generateShipmentCode']);
-    Route::post('/shipments/bulk-status', [ShipmentController::class, 'updateBulkStatus']);
     Route::get('/shipments/fetch-customer', [ShipmentController::class, 'fetchCustomer']);
+    Route::post('/shipments/bulk-status', [ShipmentController::class, 'updateBulkStatus']);
+
+    // ✅ Resync & diagnostics — MUST come before apiResource so /shipments/resync-all isn't swallowed
+    Route::post('/shipments/resync-all', [ShipmentController::class, 'resyncAll']);
+    Route::post('/shipments/{shipment}/resync', [ShipmentController::class, 'resyncVouchers']);
+    Route::get('/shipments/{shipment}/diagnostics', [ShipmentController::class, 'diagnostics']);
+
     Route::post('/shipments/{shipment}/status', [ShipmentController::class, 'updateStatus']);
-    Route::apiResource('shipments', ShipmentController::class);
-
     Route::post('/shipments/{id}/restore', [ShipmentController::class, 'restore']);
-    Route::get('/shipments/generate-shipment-code', [ShipmentController::class, 'generateShipmentCode']);
-
+    Route::apiResource('shipments', ShipmentController::class);
+    
     // Shipment Payments
     Route::prefix('shipments/{shipment}')->group(function () {
         Route::get('payments', [ShipmentPaymentController::class, 'index']);
@@ -188,18 +174,19 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::get('statistics/debtors-balance', [StatisticsController::class, 'debtorsBalance']);
 
     // ============================================================
-    // FINANCIAL - ACCOUNTS
+    // FINANCIAL - ACCOUNTS  (single canonical block — no duplicates)
     // ============================================================
-    Route::apiResource('accounts', AccountController::class);
+    Route::post('accounts/transfer', [AccountController::class, 'transfer']); // ✅ BEFORE apiResource so /accounts/transfer never gets shadowed
     Route::post('accounts/{account}/toggle-status', [AccountController::class, 'toggleStatus']);
+    Route::apiResource('accounts', AccountController::class);
 
     // ============================================================
     // FINANCIAL - VOUCHERS
     // ============================================================
-    Route::apiResource('vouchers', VoucherController::class);
+    Route::get('/vouchers/by-number/{voucher_no}', [VoucherController::class, 'showByNumber']);
     Route::post('vouchers/{voucher}/approve', [VoucherController::class, 'approve']);
     Route::post('vouchers/{id}/restore', [VoucherController::class, 'restore']);
-    Route::get('/vouchers/by-number/{voucher_no}', [VoucherController::class, 'showByNumber']);
+    Route::apiResource('vouchers', VoucherController::class);
 
     // ============================================================
     // FINANCIAL - REPORTS
@@ -224,40 +211,35 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     // ============================================================
     // FINANCIAL - INVOICES
     // ============================================================
-
-    // ✅ Helper routes — kept OUTSIDE the `invoices` prefix so URLs are:
-    //    api/admin/invoice-users
-    //    api/admin/users/{user}/cod-shipments
-    //    api/admin/shipments/{shipment}/invoice
-    Route::get('invoice-users',                    [InvoiceController::class, 'users']);
-    Route::get('users/{user}/cod-shipments',       [InvoiceController::class, 'userCodShipments']);
-    Route::post('shipments/{shipment}/invoice',    [InvoiceController::class, 'storeFromShipment']);
+    Route::get('invoice-users', [InvoiceController::class, 'users']);
+    Route::get('users/{user}/cod-shipments', [InvoiceController::class, 'userCodShipments']);
+    Route::post('shipments/{shipment}/invoice', [InvoiceController::class, 'storeFromShipment']);
 
     Route::prefix('invoices')->group(function () {
-        Route::get('/', [InvoiceController::class, 'index']);
         Route::get('/stats', [InvoiceController::class, 'stats']);
-        Route::get('/{invoice}', [InvoiceController::class, 'show']);
-        Route::get('/{invoice}/download', [InvoiceController::class, 'download']);
-        Route::get('/{invoice}/print', [InvoiceController::class, 'print']);
-        Route::post('/', [InvoiceController::class, 'store']);
-        Route::put('/{invoice}', [InvoiceController::class, 'update']);
-        Route::delete('/{invoice}', [InvoiceController::class, 'destroy']);
         Route::post('/{invoice}/mark-as-paid', [InvoiceController::class, 'markAsPaid']);
         Route::post('/{invoice}/cancel', [InvoiceController::class, 'cancel']);
+        Route::get('/{invoice}/download', [InvoiceController::class, 'download']);
+        Route::get('/{invoice}/print', [InvoiceController::class, 'print']);
+        Route::get('/', [InvoiceController::class, 'index']);
+        Route::post('/', [InvoiceController::class, 'store']);
+        Route::get('/{invoice}', [InvoiceController::class, 'show']);
+        Route::put('/{invoice}', [InvoiceController::class, 'update']);
+        Route::delete('/{invoice}', [InvoiceController::class, 'destroy']);
     });
 
     // ============================================================
     // FINANCIAL - DEBTORS
     // ============================================================
-    Route::get('debtors', [DebtorController::class, 'index']);
-    Route::get('debtors/{id}', [DebtorController::class, 'show']);
-    Route::post('debtors/{id}/payment', [DebtorController::class, 'recordPayment']);
     Route::get('debtors/stats', [DebtorController::class, 'stats']);
     Route::get('debtors/export', [DebtorController::class, 'export']);
     Route::post('debtors/sync', [DebtorController::class, 'syncFromInvoices']);
+    Route::post('debtors/{id}/payment', [DebtorController::class, 'recordPayment']);
+    Route::get('debtors', [DebtorController::class, 'index']);
+    Route::get('debtors/{id}', [DebtorController::class, 'show']);
 
     // ============================================================
-    // LOOKUP TABLES (Directory & Setup)
+    // LOOKUP TABLES
     // ============================================================
     Route::apiResource('cities', CityController::class);
     Route::apiResource('warehouses', WarehouseController::class);
@@ -268,113 +250,108 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::apiResource('shipment-statuses', ShipmentStatusController::class);
     Route::apiResource('weight-discounts', WeightDiscountController::class);
 
-
-
-
-
-
-    // Inside the admin middleware group:
-Route::apiResource('owners', OwnerController::class);
-Route::get('owners/{owner}/transactions', [OwnerController::class, 'transactions']);
-Route::post('owners/{owner}/transactions', [OwnerController::class, 'storeTransaction']);
     // ============================================================
-    // LANDING PAGES - 14 MODULES (Full CRUD)
+    // OWNERS
     // ============================================================
+    Route::post('owners/distribute-profit', [OwnerController::class, 'distributeProfit']);  // ✅ BEFORE {owner}
+    Route::get('owners/{owner}/transactions', [OwnerController::class, 'transactions']);
+    Route::post('owners/{owner}/transactions', [OwnerController::class, 'storeTransaction']);
+    Route::apiResource('owners', OwnerController::class);
 
-    // 1. Hero Slides
+    // ============================================================
+    // APP SETTINGS
+    // ============================================================
+    Route::get('/settings', [\App\Http\Controllers\Api\Admin\AppSettingController::class, 'index']);
+    Route::put('/settings', [\App\Http\Controllers\Api\Admin\AppSettingController::class, 'update']);
+
+    // ============================================================
+    // LANDING PAGES - 14 MODULES
+    // ============================================================
     Route::prefix('hero-slides')->group(function () {
+        Route::post('/reorder', [HeroSlideController::class, 'reorder']);
+        Route::post('/bulk-status', [HeroSlideController::class, 'bulkStatus']);
+        Route::delete('/bulk-delete', [HeroSlideController::class, 'bulkDelete']);
         Route::get('/', [HeroSlideController::class, 'index']);
         Route::post('/', [HeroSlideController::class, 'store']);
         Route::get('/{heroSlide}', [HeroSlideController::class, 'show']);
         Route::put('/{heroSlide}', [HeroSlideController::class, 'update']);
         Route::delete('/{heroSlide}', [HeroSlideController::class, 'destroy']);
-        Route::post('/reorder', [HeroSlideController::class, 'reorder']);
-        Route::post('/bulk-status', [HeroSlideController::class, 'bulkStatus']);
-        Route::delete('/bulk-delete', [HeroSlideController::class, 'bulkDelete']);
     });
 
-    // 2. About Sections
     Route::prefix('about-sections')->group(function () {
+        Route::delete('/bulk-delete', [AboutSectionController::class, 'bulkDelete']);
         Route::get('/', [AboutSectionController::class, 'index']);
         Route::post('/', [AboutSectionController::class, 'store']);
         Route::get('/{aboutSection}', [AboutSectionController::class, 'show']);
         Route::put('/{aboutSection}', [AboutSectionController::class, 'update']);
         Route::delete('/{aboutSection}', [AboutSectionController::class, 'destroy']);
-        Route::delete('/bulk-delete', [AboutSectionController::class, 'bulkDelete']);
     });
 
-    // 3. Services
     Route::prefix('services')->group(function () {
+        Route::post('/reorder', [ServiceController::class, 'reorder']);
+        Route::post('/bulk-status', [ServiceController::class, 'bulkStatus']);
+        Route::delete('/bulk-delete', [ServiceController::class, 'bulkDelete']);
         Route::get('/', [ServiceController::class, 'index']);
         Route::post('/', [ServiceController::class, 'store']);
         Route::get('/{service}', [ServiceController::class, 'show']);
         Route::put('/{service}', [ServiceController::class, 'update']);
         Route::delete('/{service}', [ServiceController::class, 'destroy']);
-        Route::post('/reorder', [ServiceController::class, 'reorder']);
-        Route::post('/bulk-status', [ServiceController::class, 'bulkStatus']);
-        Route::delete('/bulk-delete', [ServiceController::class, 'bulkDelete']);
     });
 
-    // 4. Testimonials
     Route::prefix('testimonials')->group(function () {
+        Route::post('/reorder', [TestimonialController::class, 'reorder']);
+        Route::post('/bulk-status', [TestimonialController::class, 'bulkStatus']);
+        Route::delete('/bulk-delete', [TestimonialController::class, 'bulkDelete']);
         Route::get('/', [TestimonialController::class, 'index']);
         Route::post('/', [TestimonialController::class, 'store']);
         Route::get('/{testimonial}', [TestimonialController::class, 'show']);
         Route::put('/{testimonial}', [TestimonialController::class, 'update']);
         Route::delete('/{testimonial}', [TestimonialController::class, 'destroy']);
-        Route::post('/reorder', [TestimonialController::class, 'reorder']);
-        Route::post('/bulk-status', [TestimonialController::class, 'bulkStatus']);
-        Route::delete('/bulk-delete', [TestimonialController::class, 'bulkDelete']);
     });
 
-    // 5. Team Members
     Route::prefix('team-members')->group(function () {
+        Route::post('/reorder', [TeamMemberController::class, 'reorder']);
+        Route::post('/bulk-status', [TeamMemberController::class, 'bulkStatus']);
+        Route::delete('/bulk-delete', [TeamMemberController::class, 'bulkDelete']);
         Route::get('/', [TeamMemberController::class, 'index']);
         Route::post('/', [TeamMemberController::class, 'store']);
         Route::get('/{teamMember}', [TeamMemberController::class, 'show']);
         Route::put('/{teamMember}', [TeamMemberController::class, 'update']);
         Route::delete('/{teamMember}', [TeamMemberController::class, 'destroy']);
-        Route::post('/reorder', [TeamMemberController::class, 'reorder']);
-        Route::post('/bulk-status', [TeamMemberController::class, 'bulkStatus']);
-        Route::delete('/bulk-delete', [TeamMemberController::class, 'bulkDelete']);
     });
 
-    // 6. Pricing Plans
     Route::prefix('pricing-plans')->group(function () {
+        Route::post('/reorder', [PricingPlanController::class, 'reorder']);
+        Route::post('/bulk-status', [PricingPlanController::class, 'bulkStatus']);
+        Route::delete('/bulk-delete', [PricingPlanController::class, 'bulkDelete']);
         Route::get('/', [PricingPlanController::class, 'index']);
         Route::post('/', [PricingPlanController::class, 'store']);
         Route::get('/{pricingPlan}', [PricingPlanController::class, 'show']);
         Route::put('/{pricingPlan}', [PricingPlanController::class, 'update']);
         Route::delete('/{pricingPlan}', [PricingPlanController::class, 'destroy']);
-        Route::post('/reorder', [PricingPlanController::class, 'reorder']);
-        Route::post('/bulk-status', [PricingPlanController::class, 'bulkStatus']);
-        Route::delete('/bulk-delete', [PricingPlanController::class, 'bulkDelete']);
     });
 
-    // 7. FAQs
     Route::prefix('faqs')->group(function () {
+        Route::post('/reorder', [FaqController::class, 'reorder']);
+        Route::post('/bulk-status', [FaqController::class, 'bulkStatus']);
+        Route::delete('/bulk-delete', [FaqController::class, 'bulkDelete']);
         Route::get('/', [FaqController::class, 'index']);
         Route::post('/', [FaqController::class, 'store']);
         Route::get('/{faq}', [FaqController::class, 'show']);
         Route::put('/{faq}', [FaqController::class, 'update']);
         Route::delete('/{faq}', [FaqController::class, 'destroy']);
-        Route::post('/reorder', [FaqController::class, 'reorder']);
-        Route::post('/bulk-status', [FaqController::class, 'bulkStatus']);
-        Route::delete('/bulk-delete', [FaqController::class, 'bulkDelete']);
     });
 
-    // 8. Blog Posts
     Route::prefix('blog-posts')->group(function () {
+        Route::post('/bulk-status', [BlogPostController::class, 'bulkStatus']);
+        Route::delete('/bulk-delete', [BlogPostController::class, 'bulkDelete']);
         Route::get('/', [BlogPostController::class, 'index']);
         Route::post('/', [BlogPostController::class, 'store']);
         Route::get('/{blogPost}', [BlogPostController::class, 'show']);
         Route::put('/{blogPost}', [BlogPostController::class, 'update']);
         Route::delete('/{blogPost}', [BlogPostController::class, 'destroy']);
-        Route::post('/bulk-status', [BlogPostController::class, 'bulkStatus']);
-        Route::delete('/bulk-delete', [BlogPostController::class, 'bulkDelete']);
     });
 
-    // 9. Why Us Sections
     Route::prefix('why-us-sections')->group(function () {
         Route::get('/', [WhyUsSectionController::class, 'index']);
         Route::post('/', [WhyUsSectionController::class, 'store']);
@@ -383,7 +360,6 @@ Route::post('owners/{owner}/transactions', [OwnerController::class, 'storeTransa
         Route::delete('/{whyUsSection}', [WhyUsSectionController::class, 'destroy']);
     });
 
-    // 10. Contact Sections
     Route::prefix('contact-sections')->group(function () {
         Route::get('/', [ContactSectionController::class, 'index']);
         Route::post('/', [ContactSectionController::class, 'store']);
@@ -392,7 +368,6 @@ Route::post('owners/{owner}/transactions', [OwnerController::class, 'storeTransa
         Route::delete('/{contactSection}', [ContactSectionController::class, 'destroy']);
     });
 
-    // 11. Footer Sections
     Route::prefix('footer-sections')->group(function () {
         Route::get('/', [FooterSectionController::class, 'index']);
         Route::post('/', [FooterSectionController::class, 'store']);
@@ -401,7 +376,6 @@ Route::post('owners/{owner}/transactions', [OwnerController::class, 'storeTransa
         Route::delete('/{footerSection}', [FooterSectionController::class, 'destroy']);
     });
 
-    // 12. Statistics
     Route::prefix('stats')->group(function () {
         Route::get('/', [StatController::class, 'index']);
         Route::post('/', [StatController::class, 'store']);
@@ -410,40 +384,38 @@ Route::post('owners/{owner}/transactions', [OwnerController::class, 'storeTransa
         Route::delete('/{stat}', [StatController::class, 'destroy']);
     });
 
-    // 13. Quote Requests
     Route::prefix('quote-requests')->group(function () {
-        Route::get('/', [QuoteRequestController::class, 'index']);
         Route::get('/stats', [QuoteRequestController::class, 'stats']);
         Route::get('/export', [QuoteRequestController::class, 'export']);
-        Route::get('/{quoteRequest}', [QuoteRequestController::class, 'show']);
-        Route::delete('/{quoteRequest}', [QuoteRequestController::class, 'destroy']);
         Route::post('/{quoteRequest}/update-status', [QuoteRequestController::class, 'updateStatus']);
         Route::delete('/bulk-delete', [QuoteRequestController::class, 'bulkDelete']);
+        Route::get('/', [QuoteRequestController::class, 'index']);
+        Route::get('/{quoteRequest}', [QuoteRequestController::class, 'show']);
+        Route::delete('/{quoteRequest}', [QuoteRequestController::class, 'destroy']);
     });
 
-    // 14. Prohibited Items
     Route::prefix('prohibited-items')->group(function () {
-        Route::get('/', [ProhibitedItemController::class, 'index']);
-        Route::post('/', [ProhibitedItemController::class, 'store']);
         Route::get('/categories', [ProhibitedItemController::class, 'getCategories']);
         Route::get('/severity-options', [ProhibitedItemController::class, 'getSeverityOptions']);
         Route::get('/export', [ProhibitedItemController::class, 'export']);
-        Route::get('/{prohibitedItem}', [ProhibitedItemController::class, 'show']);
-        Route::put('/{prohibitedItem}', [ProhibitedItemController::class, 'update']);
-        Route::delete('/{prohibitedItem}', [ProhibitedItemController::class, 'destroy']);
         Route::post('/reorder', [ProhibitedItemController::class, 'reorder']);
         Route::post('/bulk-status', [ProhibitedItemController::class, 'bulkStatus']);
         Route::delete('/bulk-delete', [ProhibitedItemController::class, 'bulkDelete']);
+        Route::get('/', [ProhibitedItemController::class, 'index']);
+        Route::post('/', [ProhibitedItemController::class, 'store']);
+        Route::get('/{prohibitedItem}', [ProhibitedItemController::class, 'show']);
+        Route::put('/{prohibitedItem}', [ProhibitedItemController::class, 'update']);
+        Route::delete('/{prohibitedItem}', [ProhibitedItemController::class, 'destroy']);
     });
 
     // ============================================================
-    // LANDING SETTINGS - ADMIN ROUTES
+    // LANDING SETTINGS
     // ============================================================
     Route::prefix('landing-settings')->group(function () {
+        Route::post('/bulk-update', [LandingSettingController::class, 'bulkUpdate']);
+        Route::post('/reset', [LandingSettingController::class, 'reset']);
         Route::get('/', [LandingSettingController::class, 'index']);
         Route::get('/{landingSetting}', [LandingSettingController::class, 'show']);
         Route::put('/{landingSetting}', [LandingSettingController::class, 'update']);
-        Route::post('/bulk-update', [LandingSettingController::class, 'bulkUpdate']);
-        Route::post('/reset', [LandingSettingController::class, 'reset']);
     });
 });

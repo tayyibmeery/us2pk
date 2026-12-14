@@ -2,7 +2,6 @@ import { defineStore } from 'pinia'
 import api from '@/services/api'
 import type { Shipment, PaginatedResponse } from '@/types'
 
-
 const SKIP_KEYS = [
   'images', 'total', 'user', 'site', 'shipment_status',
   'payment_method', 'local_courier', 'consolidation',
@@ -23,10 +22,19 @@ function buildFormData(data: Partial<Shipment>): FormData {
     let value = (data as any)[key]
 
     if (value === undefined) continue
+
     if (value === null) {
       formData.append(key, '')
       continue
     }
+
+    // ✅ Convert real booleans to '1' / '0' — Laravel's `boolean` rule expects these,
+    // not the strings "true" / "false".
+    if (typeof value === 'boolean') {
+      formData.append(key, value ? '1' : '0')
+      continue
+    }
+
     if (typeof value === 'object') continue
 
     if (DATE_KEYS.includes(key) && typeof value === 'string' && value.includes('T')) {
@@ -125,11 +133,9 @@ export const useShipmentStore = defineStore('shipment', {
       this.error = null
       try {
         const formData = buildFormData(data)
-
         if (images && images.length) {
           images.forEach(file => formData.append('images[]', file))
         }
-
         const res = await api.post<Shipment>('/admin/shipments', formData)
         return res.data
       } catch (e: any) {
@@ -155,7 +161,6 @@ export const useShipmentStore = defineStore('shipment', {
         if (imagesToDelete && imagesToDelete.length) {
           imagesToDelete.forEach(imgId => formData.append('images_to_delete[]', String(imgId)))
         }
-
         if (images && images.length) {
           images.forEach(file => formData.append('images[]', file))
         }
@@ -173,7 +178,6 @@ export const useShipmentStore = defineStore('shipment', {
     async updateStatus(id: number, shipmentStatusId: number, trashed = false): Promise<void> {
       this.loading = true
       this.error = null
-
       try {
         await api.post(`/admin/shipments/${id}/status`, { shipment_status_id: shipmentStatusId })
         await this.fetchItems(this.pagination?.current_page || 1, { trashed })
@@ -188,12 +192,8 @@ export const useShipmentStore = defineStore('shipment', {
     async updateBulkStatus(ids: number[], statusId: number): Promise<void> {
       this.loading = true
       this.error = null
-
       try {
-        await api.post('/admin/shipments/bulk-status', {
-          ids,
-          shipment_status_id: statusId
-        })
+        await api.post('/admin/shipments/bulk-status', { ids, shipment_status_id: statusId })
       } catch (e: any) {
         this.error = e.message || 'Failed to update statuses'
         throw e
@@ -216,7 +216,6 @@ export const useShipmentStore = defineStore('shipment', {
       }
     },
 
-    // ✅ Password-protected restore
     async restore(id: number, password: string, trashed = true): Promise<void> {
       this.loading = true
       this.error = null

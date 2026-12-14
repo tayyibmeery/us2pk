@@ -34,18 +34,20 @@ class ConsolidationController extends Controller
     public function store(Request $request)
     {
         $data = $request->validate([
-            'awb_number'               => 'nullable|string|max:100',
-            'warehouse_id'             => 'nullable|exists:warehouses,id',
-            'international_courier_id' => 'nullable|exists:international_couriers,id',
-            'date_departed'            => 'nullable|date',
-            'date_reached'             => 'nullable|date',
-            'ware_house_charges'       => 'nullable|numeric|min:0',
-            'customs_duty'             => 'nullable|numeric|min:0',
-            'sales_tax'                => 'nullable|numeric|min:0',
-            'income_tax'               => 'nullable|numeric|min:0',
-            'caa_charges'              => 'nullable|numeric|min:0',
-            'shipment_ids'             => 'nullable|array',
-            'shipment_ids.*'           => 'exists:shipments,id',
+            'awb_number'                 => 'nullable|string|max:100',
+            'warehouse_id'               => 'nullable|exists:warehouses,id',
+            'international_courier_id'   => 'nullable|exists:international_couriers,id',
+            'date_departed'              => 'nullable|date',
+            'date_reached'               => 'nullable|date',
+            'ware_house_charges'         => 'nullable|numeric|min:0',
+            'customs_duty'               => 'nullable|numeric|min:0',
+            'customs_duty_account_id'    => 'nullable|exists:accounts,id',   // ⬅️ new
+            'sales_tax'                  => 'nullable|numeric|min:0',
+            'income_tax'                 => 'nullable|numeric|min:0',
+            'caa_charges'                => 'nullable|numeric|min:0',
+            'other_charges_account_id'   => 'nullable|exists:accounts,id',   // ⬅️ new
+            'shipment_ids'               => 'nullable|array',
+            'shipment_ids.*'             => 'exists:shipments,id',
         ]);
 
         $last = Consolidation::orderBy('id', 'desc')->first();
@@ -73,6 +75,8 @@ class ConsolidationController extends Controller
 
         $consolidation->load([
             'warehouse',
+            'customsDutyAccount',      // ⬅️ new
+            'otherChargesAccount',     // ⬅️ new
             'shipments' => function ($query) {
                 $query->with(['user', 'user.city', 'localCourier', 'site', 'shipmentStatus', 'paymentMethod']);
             },
@@ -86,6 +90,8 @@ class ConsolidationController extends Controller
     {
         $consolidation->load([
             'warehouse',
+            'customsDutyAccount',      // ⬅️ new
+            'otherChargesAccount',     // ⬅️ new
             'internationalCourier',
             'shipments' => function ($query) {
                 $query->with(['user', 'user.city', 'localCourier', 'site', 'shipmentStatus', 'paymentMethod']);
@@ -101,18 +107,20 @@ class ConsolidationController extends Controller
     public function update(Request $request, Consolidation $consolidation)
     {
         $data = $request->validate([
-            'awb_number'               => 'nullable|string|max:100',
-            'warehouse_id'             => 'nullable|exists:warehouses,id',
-            'international_courier_id' => 'nullable|exists:international_couriers,id',
-            'date_departed'            => 'nullable|date',
-            'date_reached'             => 'nullable|date',
-            'ware_house_charges'       => 'nullable|numeric|min:0',
-            'customs_duty'             => 'nullable|numeric|min:0',
-            'sales_tax'                => 'nullable|numeric|min:0',
-            'income_tax'               => 'nullable|numeric|min:0',
-            'caa_charges'              => 'nullable|numeric|min:0',
-            'shipment_ids'             => 'nullable|array',
-            'shipment_ids.*'           => 'exists:shipments,id',
+            'awb_number'                 => 'nullable|string|max:100',
+            'warehouse_id'               => 'nullable|exists:warehouses,id',
+            'international_courier_id'   => 'nullable|exists:international_couriers,id',
+            'date_departed'              => 'nullable|date',
+            'date_reached'               => 'nullable|date',
+            'ware_house_charges'         => 'nullable|numeric|min:0',
+            'customs_duty'               => 'nullable|numeric|min:0',
+            'customs_duty_account_id'    => 'nullable|exists:accounts,id',   // ⬅️ new
+            'sales_tax'                  => 'nullable|numeric|min:0',
+            'income_tax'                 => 'nullable|numeric|min:0',
+            'caa_charges'                => 'nullable|numeric|min:0',
+            'other_charges_account_id'   => 'nullable|exists:accounts,id',   // ⬅️ new
+            'shipment_ids'               => 'nullable|array',
+            'shipment_ids.*'             => 'exists:shipments,id',
         ]);
 
         foreach (['ware_house_charges', 'customs_duty', 'sales_tax', 'income_tax', 'caa_charges'] as $field) {
@@ -139,6 +147,8 @@ class ConsolidationController extends Controller
 
         $consolidation->load([
             'warehouse',
+            'customsDutyAccount',      // ⬅️ new
+            'otherChargesAccount',     // ⬅️ new
             'shipments' => function ($query) {
                 $query->with(['user', 'user.city', 'localCourier', 'site', 'shipmentStatus', 'paymentMethod']);
             },

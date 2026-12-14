@@ -101,6 +101,7 @@
           </header>
 
           <div class="flex-1 space-y-5 p-6">
+            <!-- ============ Other charges + paid-from account ============ -->
             <div>
               <label class="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Other charges</label>
               <div class="relative">
@@ -110,8 +111,23 @@
                   class="field pl-12 text-right tabular-nums" />
               </div>
               <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">Warehouse, sales tax, income tax and CAA.</p>
+
+              <!-- NEW: paid-from account selector -->
+              <div class="mt-3">
+                <label class="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Paid from account
+                </label>
+                <select v-model.number="form.other_charges_account_id" class="field">
+                  <option :value="null">Bank Account (default)</option>
+                  <option v-for="acc in accounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
+                </select>
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  The ledger will show this amount as a credit on the selected account.
+                </p>
+              </div>
             </div>
 
+            <!-- ============ Customs duty + paid-from account ============ -->
             <div>
               <label class="mb-1.5 flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                 Customs duty
@@ -127,6 +143,20 @@
               </div>
               <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">Update this once the consolidation arrives at
                 your office.</p>
+
+              <!-- NEW: paid-from account selector -->
+              <div class="mt-3">
+                <label class="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Paid from account
+                </label>
+                <select v-model.number="form.customs_duty_account_id" class="field">
+                  <option :value="null">Bank Account (default)</option>
+                  <option v-for="acc in accounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
+                </select>
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  The ledger will show this amount as a credit on the selected account.
+                </p>
+              </div>
             </div>
           </div>
 
@@ -139,7 +169,7 @@
         </section>
       </div>
 
-      <!-- Shipments: full width -->
+      <!-- Shipments: full width (unchanged) -->
       <section class="rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
         <header
           class="flex flex-wrap items-center justify-between gap-4 border-b border-gray-100 px-6 py-4 dark:border-gray-800">
@@ -162,7 +192,6 @@
         </header>
 
         <div class="p-6">
-          <!-- Search -->
           <div ref="searchBox" class="relative mb-5 max-w-xl">
             <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400">
               <svg class="h-[18px] w-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -193,7 +222,6 @@
             </div>
           </div>
 
-          <!-- Table -->
           <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700">
             <table class="w-full min-w-[820px] text-sm">
               <thead class="bg-gray-50 text-gray-500 dark:bg-gray-800/60 dark:text-gray-400">
@@ -211,7 +239,8 @@
                 <tr v-for="(s, index) in selectedShipments" :key="s.id"
                   class="transition-colors hover:bg-gray-50/70 dark:hover:bg-gray-800/40">
                   <td class="px-5 py-3.5 font-mono font-medium text-gray-900 dark:text-gray-100">
-                    {{ s.shipment_code ?? 'N/A' }}</td>
+                    {{ s.shipment_code ?? 'N/A' }}
+                  </td>
                   <td class="px-5 py-3.5">
                     <div class="flex items-center gap-3">
                       <span
@@ -223,11 +252,14 @@
                   </td>
                   <td class="px-5 py-3.5 text-gray-600 dark:text-gray-400">{{ s.user?.city?.city_name ?? 'N/A' }}</td>
                   <td class="px-5 py-3.5 text-right tabular-nums text-gray-800 dark:text-gray-200">
-                    {{ (s.weight_kgs ?? 0).toFixed(2) }}</td>
+                    {{ (s.weight_kgs ?? 0).toFixed(2) }}
+                  </td>
                   <td class="px-5 py-3.5 text-right tabular-nums text-gray-800 dark:text-gray-200">
-                    {{ money(s.company_charges) }}</td>
+                    {{ money(s.company_charges) }}
+                  </td>
                   <td class="px-5 py-3.5 text-right font-medium tabular-nums text-gray-900 dark:text-white">
-                    {{ money(s.receivable_cod) }}</td>
+                    {{ money(s.receivable_cod) }}
+                  </td>
                   <td class="px-5 py-3.5 text-right">
                     <button type="button" @click="removeShipment(index)" title="Remove shipment"
                       aria-label="Remove shipment"
@@ -334,6 +366,9 @@ const suggestions = ref<any[]>([])
 const showSuggestions = ref(false)
 const searchBox = ref<HTMLElement | null>(null)
 
+// NEW: accounts list for the paid-from selectors
+const accounts = ref<{ id: number; name: string }[]>([])
+
 const form = reactive({
   awb_number: '',
   warehouse_id: null,
@@ -342,6 +377,9 @@ const form = reactive({
   date_reached: '',
   other_charges: 0, // Replaces ware_house_charges, sales_tax, income_tax, caa_charges
   customs_duty: 0,
+  // NEW: which account each cost bucket is paid from
+  other_charges_account_id: null as number | null,
+  customs_duty_account_id: null as number | null,
   shipment_ids: [] as number[],
 })
 
@@ -380,6 +418,18 @@ function coerceNumericShipment(shipment: any): any {
     }
   })
   return shipment
+}
+
+/* ---------- NEW: load accounts for the paid-from selectors ---------- */
+async function loadAccounts() {
+  try {
+    const res = await api.get('/admin/accounts', { params: { per_page: 500 } })
+    const rows = res.data.data || res.data || []
+    accounts.value = rows.map((a: any) => ({ id: a.id, name: a.name }))
+  } catch (err) {
+    console.error('Failed to load accounts:', err)
+    // Non-fatal: the selects still allow "Bank Account (default)"
+  }
 }
 
 /* ---------- Shipment search (debounced) ---------- */
@@ -463,6 +513,9 @@ async function loadConsolidation() {
       date_reached: data.date_reached || '',
       other_charges: mergedCharges,
       customs_duty: Number(data.customs_duty) || 0,
+      // NEW: hydrate the selected accounts (null = default Bank Account)
+      other_charges_account_id: data.other_charges_account_id ?? null,
+      customs_duty_account_id: data.customs_duty_account_id ?? null,
       shipment_ids: data.shipments?.map((s: any) => s.id) || [],
     })
     selectedShipments.value = (data.shipments || []).map((s: any) =>
@@ -498,6 +551,10 @@ async function submitForm() {
       sales_tax: 0,
       income_tax: 0,
       caa_charges: 0,
+
+      // NEW: send the selected paid-from accounts (null → backend defaults to Bank Account)
+      other_charges_account_id: form.other_charges_account_id || null,
+      customs_duty_account_id: form.customs_duty_account_id || null,
 
       shipment_ids: selectedShipments.value.map(s => s.id)
     }
@@ -559,7 +616,8 @@ onMounted(async () => {
   try {
     await Promise.all([
       warehouseStore.fetchItems(1, { per_page: 1000 }),
-      courierStore.fetchItems(1, { per_page: 1000 })
+      courierStore.fetchItems(1, { per_page: 1000 }),
+      loadAccounts(), // NEW: fetch ledger accounts for the paid-from selectors
     ])
   } catch (err) {
     console.error('Failed to load dropdown data:', err)
@@ -591,8 +649,6 @@ watch(() => route.params.id, async (newId) => {
 </script>
 
 <style scoped>
-/* One shared input style so every field matches.
-   Plain CSS using Tailwind theme variables, so no @reference is needed. */
 .field {
   width: 100%;
   border-radius: 0.75rem;

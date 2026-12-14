@@ -14,8 +14,10 @@
         <div v-if="debtor" class="mb-4 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
           <p class="text-sm"><span class="font-medium">Invoice:</span> {{ debtor.invoice_no }}</p>
           <p class="text-sm"><span class="font-medium">Customer:</span> {{ debtor.customer_name }}</p>
-          <p class="text-sm"><span class="font-medium">Balance:</span> <span
-              class="text-red-600">{{ formatCurrency(debtor.balance) }}</span></p>
+          <p class="text-sm">
+            <span class="font-medium">Balance:</span>
+            <span class="text-red-600">{{ formatCurrency(debtor.balance) }}</span>
+          </p>
         </div>
 
         <form @submit.prevent="submitPayment" class="space-y-4">
@@ -42,20 +44,20 @@
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
               Payment Method <span class="text-red-500">*</span>
             </label>
-            <select v-model="form.payment_method"
+            <select v-model="form.payment_method" required
               class="w-full rounded-lg border border-gray-300 px-4 py-2 focus:border-brand-300 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
-              required>
-              <option value="">Select Method</option>
-              <option value="Cash">Cash</option>
-              <option value="Bank Transfer">Bank Transfer</option>
-              <option value="Credit Card">Credit Card</option>
-              <option value="JazzCash">JazzCash</option>
-              <option value="EasyPaisa">EasyPaisa</option>
-              <option value="ABL">ABL</option>
-              <option value="SCB">SCB</option>
-              <option value="BAFL">BAFL</option>
-              <option value="FAISAL">FAISAL</option>
+              :disabled="methodsLoading">
+              <option value="">{{ methodsLoading ? 'Loading…' : 'Select Method' }}</option>
+              <option v-for="m in paymentMethods" :key="m.id" :value="m.name">
+                {{ m.name }}
+              </option>
             </select>
+            <p v-if="!methodsLoading && !paymentMethods.length" class="text-xs text-amber-600 dark:text-amber-400 mt-1">
+              No payment methods yet. Create one under Admin → Payment Methods.
+            </p>
+            <p v-if="selectedMethodAccountName" class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+              Deposits into: <strong>{{ selectedMethodAccountName }}</strong>
+            </p>
           </div>
 
           <div>
@@ -68,9 +70,7 @@
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Notes
-            </label>
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Notes</label>
             <textarea v-model="form.notes" rows="2"
               class="w-full rounded-lg border border-gray-300 px-4 py-2 focus:border-brand-300 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
               placeholder="Optional notes"></textarea>
@@ -81,9 +81,9 @@
               class="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800">
               Cancel
             </button>
-            <button type="submit" :disabled="submitting"
+            <button type="submit" :disabled="submitting || !paymentMethods.length"
               class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed">
-              <span v-if="submitting">Processing...</span>
+              <span v-if="submitting">Processing…</span>
               <span v-else>Record Payment</span>
             </button>
           </div>
@@ -94,9 +94,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import Modal from '@/components/Modal.vue'
 import api from '@/services/api'
+import { usePaymentMethodStore } from '@/stores/paymentMethodStore'
+import { useAccountStore } from '@/stores/accountStore'
 
 const props = defineProps<{
   isOpen: boolean
@@ -108,7 +110,25 @@ const emit = defineEmits<{
   (e: 'payment-recorded'): void
 }>()
 
-const form = ref({
+const paymentMethodStore = usePaymentMethodStore()
+const accountStore = useAccountStore()
+
+const paymentMethods = computed(() =>
+  paymentMethodStore.items.filter(
+    (m: any) => String(m.name || '').toLowerCase() !== 'cash on delivery'
+  )
+)
+const methodsLoading = computed(() => paymentMethodStore.loading)
+
+const accounts = computed(() => accountStore.items)
+
+const selectedMethodAccountName = computed(() => {
+  const m = paymentMethodStore.items.find((m: any) => m.name === form.value.payment_method)
+  if (!m?.account_id) return ''
+  return accounts.value.find((a: any) => a.id === m.account_id)?.name ?? ''
+})
+
+const emptyForm = () => ({
   amount: null as number | null,
   payment_date: new Date().toISOString().split('T')[0],
   payment_method: '',
@@ -116,30 +136,25 @@ const form = ref({
   notes: '',
 })
 
+const form = ref(emptyForm())
 const submitting = ref(false)
 
-const formatCurrency = (value: number): string => {
-  return new Intl.NumberFormat('en-PK', {
+const formatCurrency = (value: number): string =>
+  new Intl.NumberFormat('en-PK', {
     style: 'currency',
     currency: 'PKR',
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
   }).format(value || 0)
-}
 
 const close = () => {
-  form.value = {
-    amount: null,
-    payment_date: new Date().toISOString().split('T')[0],
-    payment_method: '',
-    reference_number: '',
-    notes: '',
-  }
+  form.value = emptyForm()
   emit('close')
 }
 
 const submitPayment = async () => {
   if (!props.debtor || submitting.value) return
+  if (!form.value.payment_method) return
 
   submitting.value = true
   try {
@@ -154,9 +169,23 @@ const submitPayment = async () => {
   }
 }
 
-watch(() => props.isOpen, (open) => {
-  if (open) {
-    form.value.payment_date = new Date().toISOString().split('T')[0]
+watch(
+  () => props.isOpen,
+  async (open) => {
+    if (!open) return
+    form.value = emptyForm()
+    // Refresh payment methods + accounts on each open
+    await Promise.all([
+      paymentMethodStore.fetchItems(1, { per_page: 100 }),
+      accountStore.fetchItems(1, { per_page: 500 }),
+    ])
   }
+)
+
+onMounted(async () => {
+  await Promise.all([
+    paymentMethodStore.fetchItems(1, { per_page: 100 }),
+    accountStore.fetchItems(1, { per_page: 500 }),
+  ])
 })
 </script>

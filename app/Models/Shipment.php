@@ -24,6 +24,8 @@ class Shipment extends Model
         'comments',
         'shipment_status_id',
         'payment_method_id',
+        'payment_account_id',
+        'is_cod',
         'local_courier_id',
         'site_id',
         'arrival_date',
@@ -54,68 +56,65 @@ class Shipment extends Model
         'weight_kgs' => 'float',
         'amount_due' => 'float',
         'output_tax' => 'float',
+        'is_cod' => 'boolean',
     ];
 
     public function user()
     {
         return $this->belongsTo(User::class, 'user_id');
     }
-
     public function consolidation()
     {
         return $this->belongsTo(Consolidation::class);
     }
-
     public function images()
     {
         return $this->hasMany(ShipmentImage::class);
     }
-
     public function site()
     {
         return $this->belongsTo(Site::class);
     }
-
     public function paymentMethod()
     {
         return $this->belongsTo(PaymentMethod::class, 'payment_method_id');
     }
-
     public function payment_method()
     {
         return $this->belongsTo(PaymentMethod::class, 'payment_method_id');
     }
-
+    public function paymentAccount()
+    {
+        return $this->belongsTo(Account::class, 'payment_account_id');
+    }
+    public function payment_account()
+    {
+        return $this->belongsTo(Account::class, 'payment_account_id');
+    }
     public function shipmentStatus()
     {
         return $this->belongsTo(ShipmentStatus::class, 'shipment_status_id');
     }
-
     public function shipment_status()
     {
         return $this->belongsTo(ShipmentStatus::class, 'shipment_status_id');
     }
-
     public function localCourier()
     {
         return $this->belongsTo(LocalCourier::class, 'local_courier_id');
     }
-
     public function local_courier()
     {
         return $this->belongsTo(LocalCourier::class, 'local_courier_id');
     }
-
     public function payments()
     {
         return $this->hasMany(ShipmentPayment::class);
     }
-
     public function voucher()
     {
         return $this->morphOne(Voucher::class, 'reference', 'reference_type', 'reference_id');
     }
-
     public function debtor()
     {
         return $this->hasOne(Debtor::class);
@@ -124,8 +123,7 @@ class Shipment extends Model
     public function invoices(): BelongsToMany
     {
         return $this->belongsToMany(Invoice::class, 'invoice_shipments')
-            ->withPivot(['amount', 'cod'])
-            ->withTimestamps();
+            ->withPivot(['amount', 'cod'])->withTimestamps();
     }
 
     public function isDamaged(): bool
@@ -134,15 +132,37 @@ class Shipment extends Model
         return $statusName && strcasecmp($statusName, 'Damaged - Returned') === 0;
     }
 
-    /**
-     * True once a delivery-charge voucher exists (locks courier/charges on the UI).
-     */
     public function hasActiveDeliveryChargeVoucher(): bool
     {
         return Voucher::where('reference_type', 'shipment_delivery_charge')
             ->where('reference_id', $this->id)
             ->where('is_deleted', false)
             ->exists();
+    }
+
+    // ─── Payment helpers (NULL-safe) ─────────────────────────────────
+
+    /**
+     * Sum of non-COD payments. NULL payment_method now means "regular payment"
+     * (from the new flow), so NULLs must be counted as advances.
+     */
+    public function advancePaid(): float
+    {
+        return (float) $this->payments()
+            ->where(function ($q) {
+                $q->whereNull('payment_method')
+                    ->orWhere('payment_method', '!=', 'Cash on Delivery');
+            })
+            ->where('amount', '>', 0)
+            ->sum('amount');
+    }
+
+    public function codPaid(): float
+    {
+        return (float) $this->payments()
+            ->where('payment_method', 'Cash on Delivery')
+            ->where('amount', '>', 0)
+            ->sum('amount');
     }
 
     protected static function booted()
@@ -175,15 +195,13 @@ class Shipment extends Model
             $shipment->syncDebtor();
             $svc = new VoucherService();
 
-            // 1. Delivery-charge voucher update (only if one is active)
             if ($shipment->wasChanged(['delivery_charges', 'local_courier_id'])) {
                 if ($shipment->hasActiveDeliveryChargeVoucher()) {
                     $svc->generateDeliveryChargeVoucher($shipment->fresh(['localCourier', 'local_courier']));
                 }
             }
 
-            // 2. Revenue / COGS / Purchase vouchers when the money split changes
-            if ($shipment->wasChanged(['item_value_pkr', 'company_charges', 'bought_by'])) {
+            if ($shipment->wasChanged(['item_value_pkr', 'company_charges', 'bought_by', 'payment_account_id'])) {
                 if ($shipment->date_delivered) {
                     $svc->generateDeliveryRevenueVoucher($shipment->fresh(['localCourier', 'local_courier']));
                     if ($shipment->bought_by === 'By Company') {
@@ -208,11 +226,9 @@ class Shipment extends Model
         }
 
         $total     = ($this->item_value_pkr ?? 0) + ($this->company_charges ?? 0);
-        $advance   = $this->payments()->where('payment_method', '!=', 'Cash on Delivery')->sum('amount') ?? 0;
-        $codPaid   = $this->payments()->where('payment_method', 'Cash on Delivery')->sum('amount') ?? 0;
+        $advance   = $this->advancePaid();     // ← was: payments()->where('payment_method', '!=', 'COD')->sum()
+        $codPaid   = $this->codPaid();         // ← COD payments only
 
-        // Customer debt = total − advance − COD collected.
-        // Courier fee is a COMPANY EXPENSE and does NOT reduce the customer's debt.
         $grossCod = max(0, $total - $advance);
         $this->receivable_cod = max(0, $grossCod - $codPaid);
         $this->amount_due = $this->bought_by === 'By Customer' ? $this->receivable_cod : 0;
@@ -228,31 +244,30 @@ class Shipment extends Model
         }
 
         $totalPayable   = ($this->item_value_pkr ?? 0) + ($this->company_charges ?? 0);
-        $advance        = $this->payments()->where('payment_method', '!=', 'Cash on Delivery')->sum('amount') ?? 0;
-        $codPaid        = $this->payments()->where('payment_method', 'Cash on Delivery')->sum('amount') ?? 0;
+        $advance        = $this->advancePaid();
+        $codPaid        = $this->codPaid();
         $courierCharges = $this->delivery_charges ?? 0;
         $grossCod       = max(0, $totalPayable - $advance);
-        $netReceivable  = max(0, $grossCod - $codPaid);   // customer debt only
+        $netReceivable  = max(0, $grossCod - $codPaid);
 
         if ($this->bought_by === 'By Customer' && $netReceivable > 0) {
             $invoiceNo = 'INV-' . $this->shipment_code;
             $debtor = Debtor::where('shipment_id', $this->id)->first();
             $data = [
-                'invoice_no'         => $invoiceNo,
-                'user_id'            => $this->user_id,
-                'total_payable'      => $totalPayable,
-                'cod'                => $grossCod,
-                'receivable_cod'     => $this->receivable_cod ?? 0,
-                'amount_due'         => $netReceivable,
-                'amount_received'    => $advance,
-                'courier_deduction'  => $courierCharges,   // info only
-                'net_receivable'     => $netReceivable,
-                'balance'            => $netReceivable,
-                'last_payment_date'  => now(),
+                'invoice_no'        => $invoiceNo,
+                'user_id'           => $this->user_id,
+                'total_payable'     => $totalPayable,
+                'cod'               => $grossCod,
+                'receivable_cod'    => $this->receivable_cod ?? 0,
+                'amount_due'        => $netReceivable,
+                'amount_received'   => $advance,
+                'courier_deduction' => $courierCharges,
+                'net_receivable'    => $netReceivable,
+                'balance'           => $netReceivable,
+                'last_payment_date' => now(),
             ];
-            if ($debtor) {
-                $debtor->update($data);
-            } else {
+            if ($debtor) $debtor->update($data);
+            else {
                 $data['shipment_id'] = $this->id;
                 Debtor::create($data);
             }
@@ -263,9 +278,8 @@ class Shipment extends Model
 
     public function recalcReceivedAmount(): void
     {
-        $this->received_amount = $this->payments()
-            ->where('payment_method', '!=', 'Cash on Delivery')
-            ->sum('amount') ?? 0;
+        // Match updateShipmentReceivedAmount() — sum of every payment
+        $this->received_amount = (float) $this->payments()->sum('amount');
         $this->saveQuietly();
         $this->recalculateReceivable();
         if ($this->consolidation_id) {

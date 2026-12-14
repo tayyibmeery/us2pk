@@ -207,6 +207,7 @@ const menuGroups = [
         icon: TableIcon,
         name: "Financial Statement",
         subItems: [
+          { name: 'Business Settings', path: '/admin/business-settings' },
           { name: "Chart of Accounts", path: "/admin/accounts" },
           { name: "Vouchers", path: "/admin/vouchers" },
           { name: "Approval Screen", path: "/admin/vouchers/approval" },

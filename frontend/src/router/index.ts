@@ -125,6 +125,12 @@ const router = createRouter({
           component: () => import('@/views/admin/profile/AdminProfileSettings.vue'),
           meta: { title: 'Settings' },
         },
+        {
+          path: 'business-settings',
+          name: 'AdminBusinessSettings',
+          component: () => import('@/views/admin/BusinessSettings.vue'),
+          meta: { title: 'Business Settings' },
+        },
         // Users
         {
           path: 'users',

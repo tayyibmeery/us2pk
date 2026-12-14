@@ -24,7 +24,28 @@
         </div>
 
         <div class="flex flex-wrap gap-2">
-          <!-- ✅ View existing invoice -->
+          <!-- ✅ Diagnostics + Resync -->
+          <button type="button" @click="runDiagnostics" :disabled="diagLoading"
+            class="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-700 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+            </svg>
+            {{ diagLoading ? 'Checking…' : 'Diagnose' }}
+          </button>
+
+          <button type="button" @click="runResync" :disabled="resyncLoading"
+            class="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition">
+            <svg v-if="!resyncLoading" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span v-else
+              class="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+            {{ resyncLoading ? 'Resyncing…' : 'Resync Vouchers' }}
+          </button>
+
+          <!-- View existing invoice -->
           <router-link v-if="existingInvoice" :to="`/admin/invoices`"
             class="inline-flex items-center gap-2 rounded-lg bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:text-emerald-300 dark:hover:bg-emerald-900/30 transition">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -34,7 +55,7 @@
             Invoice {{ existingInvoice.invoice_no }}
           </router-link>
 
-          <!-- ✅ Generate invoice button -->
+          <!-- Generate invoice -->
           <button v-else-if="canGenerateInvoice" @click="generateInvoice" :disabled="generatingInvoice"
             class="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 transition disabled:opacity-50 disabled:cursor-not-allowed">
             <svg v-if="!generatingInvoice" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -56,7 +77,54 @@
         </div>
       </div>
 
-      <!-- ✅ Damaged warning banner -->
+      <!-- Diagnostics Panel -->
+      <div v-if="diagResult" class="mb-6 rounded-xl border overflow-hidden" :class="diagResult.all_ok
+        ? 'border-emerald-200 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-900/20'
+        : 'border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20'">
+        <div class="flex items-center justify-between px-4 py-3 border-b" :class="diagResult.all_ok
+          ? 'border-emerald-200 dark:border-emerald-800'
+          : 'border-red-200 dark:border-red-800'">
+          <div class="flex items-center gap-2">
+            <svg v-if="diagResult.all_ok" class="w-5 h-5 text-emerald-600" fill="none" stroke="currentColor"
+              viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <svg v-else class="w-5 h-5 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+            <span class="text-sm font-semibold"
+              :class="diagResult.all_ok ? 'text-emerald-800 dark:text-emerald-300' : 'text-red-800 dark:text-red-300'">
+              {{ diagResult.all_ok ? 'All vouchers present' : 'Some vouchers missing' }} —
+              {{ diagResult.shipment_code }}
+            </span>
+          </div>
+          <button @click="diagResult = null" class="text-xs underline"
+            :class="diagResult.all_ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300'">
+            Close
+          </button>
+        </div>
+        <ul class="p-4 space-y-1.5 text-sm">
+          <li v-for="(c, i) in diagResult.checks" :key="i" class="flex items-center gap-2" :class="c.exists
+            ? 'text-emerald-700 dark:text-emerald-300'
+            : 'text-red-700 dark:text-red-300 font-semibold'">
+            <svg v-if="c.exists" class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+            </svg>
+            <svg v-else class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+            {{ c.name }}
+          </li>
+        </ul>
+        <div v-if="!diagResult.all_ok" class="px-4 pb-4 text-xs text-red-700 dark:text-red-300">
+          <strong>Fix:</strong> Click the <em>Resync Vouchers</em> button above. It will recreate the missing entries
+          and recalculate your P&amp;L automatically.
+        </div>
+      </div>
+
+      <!-- Damaged warning banner -->
       <div v-if="isDamaged"
         class="mb-6 rounded-xl border border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20 p-4 flex items-start gap-3">
         <svg class="h-6 w-6 text-red-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"
@@ -74,17 +142,13 @@
         </div>
       </div>
 
-      <!-- Payments (hidden form on this page) -->
-      <<!-- Payments (hidden form + read-only table on this page) -->
-        <div class="mb-6">
-          <ShipmentPayments v-if="shipment.id && !isDamaged" :shipmentId="shipment.id"
-            :totalPayable="Number(shipment.total || 0)" :totalReceived="Number(shipment.received_amount || 0)"
-            :amountDue="Number(shipment.amount_due || 0)" :receivableCod="Number(shipment.receivable_cod || 0)"
-            :isDelivered="!!shipment.date_delivered" :hideForm="true" :hideActions="true"
-            @paymentChanged="refreshShipmentData" />
-        </div>
-
-
+      <div class="mb-6">
+        <ShipmentPayments v-if="shipment.id && !isDamaged" :shipmentId="shipment.id"
+          :totalPayable="Number(shipment.total || 0)" :totalReceived="Number(shipment.received_amount || 0)"
+          :amountDue="Number(shipment.amount_due || 0)" :receivableCod="Number(shipment.receivable_cod || 0)"
+          :isDelivered="!!shipment.date_delivered" :hideForm="true" :hideActions="true"
+          @paymentChanged="refreshShipmentData" />
+      </div>
 
       <!-- Detail Cards Grid -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -116,7 +180,6 @@
                   <ShipmentStatusBadge :status="shipment.shipment_status?.name" />
                 </dd>
               </div>
-              <!-- Replace the description row inside "Shipment Details" dl -->
               <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700/50">
                 <dt class="font-medium text-gray-500 dark:text-gray-400">Description</dt>
                 <dd class="max-w-[200px] truncate text-gray-800 dark:text-white/90"
@@ -259,7 +322,7 @@
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                   d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
               </svg>
-              Courier & Comments
+              Courier &amp; Comments
             </h3>
             <dl class="grid grid-cols-1 gap-3 text-sm">
               <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700/50">
@@ -331,7 +394,6 @@ import api from '@/services/api'
 import PageBreadcrumb from '@/components/common/PageBreadcrumb.vue'
 import ShipmentPayments from '@/components/shipments/ShipmentPayments.vue'
 import ShipmentFormModal from '@/components/admin/ShipmentFormModal.vue'
-
 import ImageModal from '@/components/common/ImageModal.vue'
 import CommentsModal from '@/components/common/CommentsModal.vue'
 import ShipmentStatusBadge from '@/components/user/ShipmentStatusBadge.vue'
@@ -353,6 +415,11 @@ const showImageModal = ref(false)
 const showCommentsModal = ref(false)
 const selectedImageUrl = ref('')
 
+// ✅ Diagnostics + Resync state
+const diagLoading = ref(false)
+const resyncLoading = ref(false)
+const diagResult = ref<any>(null)
+
 /* ── Computed ─────────────────────────────────────────── */
 
 const shipmentImages = computed(() => shipment.value?.images || [])
@@ -361,22 +428,12 @@ const isDamaged = computed(
   () => shipment.value?.shipment_status?.name === 'Damaged - Returned'
 )
 
-/**
- * Existing invoice for this shipment (loaded via the `invoices` pivot relation).
- * Returns the first invoice or null.
- */
 const existingInvoice = computed(() => {
   const list = shipment.value?.invoices
   if (Array.isArray(list) && list.length > 0) return list[0]
   return null
 })
 
-/**
- * Show the "Generate Invoice" button only when:
- *  - the shipment has COD to invoice
- *  - it hasn't been invoiced yet
- *  - it isn't marked as damaged/refunded
- */
 const canGenerateInvoice = computed(() => {
   if (!shipment.value) return false
   if (existingInvoice.value) return false
@@ -386,17 +443,13 @@ const canGenerateInvoice = computed(() => {
 
 const hasComments = computed(() => {
   if (!shipment.value?.comments) return false
-  if (Array.isArray(shipment.value.comments)) {
-    return shipment.value.comments.length > 0
-  }
+  if (Array.isArray(shipment.value.comments)) return shipment.value.comments.length > 0
   return String(shipment.value.comments).trim().length > 0
 })
 
 const commentCount = computed(() => {
   if (!shipment.value?.comments) return 0
-  if (Array.isArray(shipment.value.comments)) {
-    return shipment.value.comments.length
-  }
+  if (Array.isArray(shipment.value.comments)) return shipment.value.comments.length
   return String(shipment.value.comments).split(/\n+/).filter((c: string) => c.trim()).length
 })
 
@@ -456,6 +509,43 @@ function goBack() {
   router.push('/admin/shipments')
 }
 
+/* ── ✅ Diagnostics + Resync ─────────────────────────── */
+
+async function runDiagnostics() {
+  if (!route.params.id) return
+  diagLoading.value = true
+  try {
+    const res = await api.get(`/admin/shipments/${route.params.id}/diagnostics`)
+    diagResult.value = res.data
+    if (res.data.all_ok) {
+      toastStore.success('All vouchers present')
+    } else {
+      const missing = res.data.checks.filter((c: any) => !c.exists).length
+      toastStore.error(`${missing} voucher(s) missing — click Resync`)
+    }
+  } catch (err: any) {
+    toastStore.error(err?.response?.data?.message || 'Diagnostics failed')
+  } finally {
+    diagLoading.value = false
+  }
+}
+
+async function runResync() {
+  if (!route.params.id) return
+  resyncLoading.value = true
+  try {
+    const res = await api.post(`/admin/shipments/${route.params.id}/resync`)
+    toastStore.success(res.data.message || 'Vouchers resynced')
+    // Refresh the shipment + auto re-run diagnostics
+    await fetchShipment()
+    await runDiagnostics()
+  } catch (err: any) {
+    toastStore.error(err?.response?.data?.message || 'Resync failed')
+  } finally {
+    resyncLoading.value = false
+  }
+}
+
 /* ── ✅ Generate invoice ─────────────────────────────── */
 
 async function generateInvoice() {
@@ -468,8 +558,6 @@ async function generateInvoice() {
     })
 
     toastStore.success(`Invoice ${invoice.invoice_no} created successfully`)
-
-    // Refresh so the header switches to "View Invoice"
     await fetchShipment()
   } catch (err: any) {
     const message =
@@ -481,7 +569,7 @@ async function generateInvoice() {
   }
 }
 
-/* ── Edit modal (unused in header, kept for future) ───── */
+/* ── Edit modal ───────────────────────────────────────── */
 
 function openEditModal() {
   showEditModal.value = true
