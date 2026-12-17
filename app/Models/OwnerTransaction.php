@@ -31,4 +31,19 @@ class OwnerTransaction extends Model
     {
         return $this->belongsTo(Account::class);
     }
+
+    /**
+     * capital_in           → business owes owner more (+)
+     * profit_distribution  → business owes owner more (+)
+     * drawing              → owner took money out    (−)
+     */
+    public function isCredit(): bool
+    {
+        return in_array($this->type, ['capital_in', 'profit_distribution'], true);
+    }
+
+    public function signedAmount(): float
+    {
+        return $this->isCredit() ? (float) $this->amount : -(float) $this->amount;
+    }
 }

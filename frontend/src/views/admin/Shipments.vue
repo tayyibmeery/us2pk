@@ -19,14 +19,7 @@
         Clear
       </button>
 
-      <!-- ✅ Resync all vouchers -->
-      <button type="button" @click="resyncAll" :disabled="resyncing"
-        class="text-sm font-medium px-4 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20 transition-colors">
-        <span v-if="resyncing" class="inline-block animate-spin mr-1">⟳</span>
-        {{ resyncing ? 'Resyncing…' : 'Resync all vouchers' }}
-      </button>
-
-      <!-- ✅ Toggle Trashed Button -->
+      <!-- Toggle Trashed Button -->
       <button @click="toggleTrashed" class="ml-auto text-sm font-medium px-4 py-1.5 rounded-lg border transition-colors"
         :class="showTrashed
           ? 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100 dark:bg-red-900/20 dark:text-red-400 dark:border-red-800'
@@ -171,7 +164,6 @@
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import api from '@/services/api'
 import PageBreadcrumb from '@/components/common/PageBreadcrumb.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import ShipmentFormModal from '@/components/admin/ShipmentFormModal.vue'
@@ -193,9 +185,6 @@ const selectedIds = ref<number[]>([])
 const bulkStatusId = ref<number | string>('')
 const bulkUpdating = ref(false)
 
-// ✅ Resync all state
-const resyncing = ref(false)
-
 const columns: ColumnDefinition[] = [
   { key: 'shipment_code', label: 'Shipment Code' },
   { key: 'user', label: 'User' },
@@ -203,34 +192,6 @@ const columns: ColumnDefinition[] = [
   { key: 'status', label: 'Status' },
   { key: 'cod', label: 'COD Amount' },
 ]
-
-// ✅ Resync all vouchers — one-click fix for missing COGS, revenue, purchase vouchers
-const resyncAll = async () => {
-  if (resyncing.value) return
-  if (!confirm(
-    'Recreate any missing vouchers for every shipment?\n\nThis will:\n' +
-    '• Fill in missing COGS / revenue / purchase vouchers\n' +
-    '• Recalculate receivable_cod for every shipment\n\n' +
-    'Safe to run multiple times — no duplicates.'
-  )) return
-
-  resyncing.value = true
-  try {
-    const res = await api.post('/admin/shipments/resync-all')
-    const { fixed = 0, errors = 0 } = res.data || {}
-    if (errors === 0) {
-      toastStore.success(res.data.message || `All ${fixed} shipment(s) resynced`)
-    } else {
-      toastStore.error(`Fixed ${fixed}, failed ${errors}. Check logs.`)
-    }
-    // Reload the list
-    await shipmentStore.fetchItems(shipmentStore.pagination?.current_page || 1, { trashed: showTrashed.value })
-  } catch (err: any) {
-    toastStore.error(err?.response?.data?.message || 'Resync failed')
-  } finally {
-    resyncing.value = false
-  }
-}
 
 const toggleTrashed = () => {
   showTrashed.value = !showTrashed.value
@@ -258,8 +219,17 @@ const handleDelete = async (id: number) => {
 }
 
 const handleRestore = async (id: number) => {
+  const password = window.prompt(
+    '⚠️ Restoring this shipment will re-activate it and all its payments/vouchers.\n\nPlease enter the Admin Password to confirm:'
+  )
+  if (password === null) return
+  if (!password.trim()) {
+    alert('Password is required to restore.')
+    return
+  }
+
   try {
-    await shipmentStore.restore(id)
+    await shipmentStore.restore(id, password)
     toastStore.success('Shipment restored successfully')
     await shipmentStore.fetchItems(shipmentStore.pagination?.current_page || 1, { trashed: showTrashed.value })
   } catch (error: any) {

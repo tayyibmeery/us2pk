@@ -11,7 +11,7 @@ class Owner extends Model
 
     protected $casts = [
         'share_percentage' => 'float',
-        'is_active' => 'boolean',
+        'is_active'        => 'boolean',
     ];
 
     public function transactions(): HasMany
@@ -19,21 +19,43 @@ class Owner extends Model
         return $this->hasMany(OwnerTransaction::class);
     }
 
-    // Total amount given to the business
+    /**
+     * Owner put money INTO the business.
+     */
     public function getTotalCapitalAttribute(): float
     {
         return (float) $this->transactions()->where('type', 'capital_in')->sum('amount');
     }
 
-    // Total amount taken from the business
-    public function getTotalDrawingsAttribute(): float
+    /**
+     * Owner earned profit credited to their equity.
+     * This ADDS to what the business owes them.
+     */
+    public function getTotalProfitDistributedAttribute(): float
     {
-        return (float) $this->transactions()->whereIn('type', ['drawing', 'profit_distribution'])->sum('amount');
+        return (float) $this->transactions()->where('type', 'profit_distribution')->sum('amount');
     }
 
-    // Net Balance
+    /**
+     * Owner took money OUT of the business (actual cash withdrawals).
+     * This SUBTRACTS from what the business owes them.
+     */
+    public function getTotalDrawingsAttribute(): float
+    {
+        return (float) $this->transactions()->where('type', 'drawing')->sum('amount');
+    }
+
+    /**
+     * Net balance:
+     *   positive  → business owes the owner
+     *   negative  → owner owes the business
+     *
+     *   Balance = Capital In + Profit Credited − Cash Withdrawn
+     */
     public function getBalanceAttribute(): float
     {
-        return $this->total_capital - $this->total_drawings;
+        return $this->total_capital
+            + $this->total_profit_distributed
+            - $this->total_drawings;
     }
 }

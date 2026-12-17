@@ -20,9 +20,9 @@
         <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
           <div>
             <label :class="labelClass">Type <span class="text-red-500">*</span></label>
-            <select v-model="newTx.type" :class="selectClass" @change="onTypeChange">
+            <select v-model="newTx.type" :class="selectClass">
               <option value="capital_in">Capital Given (In)</option>
-              <option value="drawing">Amount Taken (Out)</option>
+              <option value="drawing">Cash Withdrawal (Out)</option>
             </select>
           </div>
 
@@ -75,7 +75,8 @@
 
         <p class="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
           💡 Profit distributions are recorded automatically from <strong>Owners → Distribute Profit</strong>
-          (no cash moves — just Retained Earnings → Owner's Equity).
+          (Retained Earnings → Owner's Equity). When owners actually withdraw cash, use a
+          <em>Cash Withdrawal</em> here to pick the account.
         </p>
       </div>
 
@@ -110,8 +111,8 @@
                 {{ tx.notes || '—' }}
               </td>
               <td
-                :class="['px-4 py-3 text-right font-medium', tx.type === 'capital_in' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400']">
-                {{ tx.type === 'capital_in' ? '+' : '-' }} {{ pkr(tx.amount) }}
+                :class="['px-4 py-3 text-right font-medium', isPositiveType(tx.type) ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400']">
+                {{ isPositiveType(tx.type) ? '+' : '-' }} {{ pkr(tx.amount) }}
               </td>
             </tr>
             <tr v-if="loadingTx">
@@ -169,32 +170,37 @@ const newTx = ref({
 
 // Summary
 const totals = computed(() => {
-  let capitalIn = 0, drawings = 0, profitPaid = 0
+  let capitalIn = 0, drawings = 0, profitCredited = 0
   for (const tx of transactions.value) {
     const amount = Number(tx.amount) || 0
     if (tx.type === 'capital_in') capitalIn += amount
     else if (tx.type === 'drawing') drawings += amount
-    else profitPaid += amount
+    else if (tx.type === 'profit_distribution') profitCredited += amount
   }
-  return { capitalIn, drawings, profitPaid, net: capitalIn - drawings - profitPaid }
+  // ✅ New balance model: profit ADDS, drawing SUBTRACTS
+  const net = capitalIn + profitCredited - drawings
+  return { capitalIn, drawings, profitCredited, net }
 })
 
 const summaryCards = computed(() => [
   { label: 'Capital In', value: pkr(totals.value.capitalIn), tone: 'text-emerald-600 dark:text-emerald-400' },
-  { label: 'Withdrawals', value: pkr(totals.value.drawings), tone: 'text-red-600 dark:text-red-400' },
-  { label: 'Profit Paid', value: pkr(totals.value.profitPaid), tone: 'text-amber-600 dark:text-amber-400' },
+  { label: 'Profit Credited', value: pkr(totals.value.profitCredited), tone: 'text-amber-600 dark:text-amber-400' },
+  { label: 'Withdrawn', value: pkr(totals.value.drawings), tone: 'text-red-600 dark:text-red-400' },
   {
     label: 'Net Balance',
     value: pkr(totals.value.net),
-    tone: totals.value.net >= 0 ? 'text-gray-800 dark:text-white/90' : 'text-red-600 dark:text-red-400',
+    tone: totals.value.net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400',
   },
 ])
 
 const typeMeta = (type: string) => {
   if (type === 'capital_in') return { label: 'Capital In', badge: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400', dot: 'bg-emerald-500' }
   if (type === 'drawing') return { label: 'Withdrawal', badge: 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400', dot: 'bg-red-500' }
-  return { label: 'Profit Paid', badge: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400', dot: 'bg-amber-500' }
+  return { label: 'Profit Credited', badge: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400', dot: 'bg-amber-500' }
 }
+
+// Positive types add to owner's balance
+const isPositiveType = (type: string) => type === 'capital_in' || type === 'profit_distribution'
 
 const formatDate = (d: string) => (d ? new Date(d).toLocaleDateString('en-GB') : '—')
 
@@ -214,11 +220,6 @@ watch(txDateInput, (el) => {
   if (el) initDatePicker(el)
 })
 
-const onTypeChange = () => {
-  // Nothing special needed; account is used for both types
-}
-
-// Data
 const resetForm = () => {
   newTx.value = {
     type: 'capital_in',
@@ -235,7 +236,11 @@ const loadTransactions = async () => {
   loadingTx.value = true
   try {
     transactions.value = await store.fetchTransactions(props.owner.id)
-  } catch { toast.error('Failed to load transactions') } finally { loadingTx.value = false }
+  } catch {
+    toast.error('Failed to load transactions')
+  } finally {
+    loadingTx.value = false
+  }
 }
 
 const loadAssetAccounts = async () => {
@@ -244,7 +249,9 @@ const loadAssetAccounts = async () => {
     assetAccounts.value = accountStore.items.filter(
       (a: any) => String(a.acc_class).toLowerCase() === 'assets' && a.is_active !== false
     )
-  } catch (e) { console.warn('Failed to load accounts', e) }
+  } catch (e) {
+    console.warn('Failed to load accounts', e)
+  }
 }
 
 watch(
@@ -259,18 +266,24 @@ watch(
   }
 )
 
-const close = () => { if (savingTx.value) return; emit('close') }
+const close = () => {
+  if (savingTx.value) return
+  emit('close')
+}
 
 const submitTransaction = async () => {
   if (savingTx.value) return
   if (!props.owner || !newTx.value.amount || newTx.value.amount <= 0) {
-    toast.error('Please enter a valid amount'); return
+    toast.error('Please enter a valid amount')
+    return
   }
   if (!newTx.value.account_id) {
-    toast.error('Select the account the money went through'); return
+    toast.error('Select the account the money went through')
+    return
   }
   if (!newTx.value.date) {
-    toast.error('Please select a date'); return
+    toast.error('Please select a date')
+    return
   }
 
   savingTx.value = true
